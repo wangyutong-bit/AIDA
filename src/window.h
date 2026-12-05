@@ -2,10 +2,16 @@
 
 #include "annotation.h"
 #include "dataset.h"
+#include "folder.h"
+#include "palette.h"
+#include "session.h"
 #include "vision.h"
 
 #include <QMainWindow>
 
+template<class T> class QFutureWatcher;
+
+class QAction;
 class Canvas;
 class QLabel;
 class QLineEdit;
@@ -21,43 +27,76 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
-    void openImage();
-    void configureVision();
-    void requestVision(bool suggestions);
+    enum class VisionAction { Categories, TargetBoxes, AutomaticBoxes };
+
+    void openTask(bool batch);
+    void stepImage(int offset);
+    void showImage(const QString &path, const QImage &image);
+    void showFrame();
+    void queueFolder();
+    void cancelJob();
+    void folderDone(bool current);
+    void retryImage();
+    void manual();
+    void editApi();
+    void run(VisionAction action);
     void select(int index);
     void refresh();
-    void message(const QString &text);
+    void syncChoices();
+    void syncRun();
     void editLabel();
+    QString pickLabel(const QString &title, const QString &initial);
     void addBox(const QRectF &bounds);
-    void exportTo(DatasetFormat format);
+    Folder::State visionState() const;
+    bool waiting() const;
+    bool canSave() const;
+    bool canAdvance() const;
+    bool writeCurrent();
+    void saveCurrent();
+    void saveEdit();
     bool discardChanges();
+    Session &doc() { return folder_.active() ? folder_.current().session : single_; }
+    const Session &doc() const { return folder_.active() ? folder_.current().session : single_; }
 
     VisionClient vision_;
+    Folder folder_;
+    Session single_;
+    Output output_;
+    Palette palette_;
+    QFutureWatcher<VisionInput> *prepare_ = nullptr;
     QImage image_;
     QString imagePath_;
-    QVector<Annotation> boxes_;
-    int selected_ = -1;
+    quint64 imageSerial_ = 0;
     bool busy_ = false;
-    bool emptyConfirmed_ = false;
-    bool dirty_ = false;
+    Folder::State singleState_ = Folder::State::Idle;
+    VisionAction visionAction_ = VisionAction::TargetBoxes;
+    QString visionError_;
+    QString visionDetails_;
+    QString requestedCategory_;
     Canvas *canvas_;
     QLabel *fileInfo_;
-    QLabel *modelInfo_;
-    QLabel *status_;
+    QLabel *progress_;
+    QLabel *savedProgress_;
+    QLabel *visionStatus_;
+    QLabel *instructionLabel_;
     QLabel *count_;
     QLineEdit *prompt_;
     QComboBox *suggestions_;
     QListWidget *list_;
+    QPushButton *settingsButton_;
+    QPushButton *previous_;
+    QPushButton *next_;
     QPushButton *draw_;
     QPushButton *scan_;
     QPushButton *generate_;
-    QPushButton *cancel_;
-    QPushButton *rename_;
-    QPushButton *remove_;
-    QPushButton *approve_;
+    QPushButton *manual_;
+    QPushButton *visionErrorButton_;
+    QAction *rename_;
+    QAction *remove_;
+    QAction *approve_;
     QPushButton *approveAll_;
-    QPushButton *yolo_;
-    QPushButton *coco_;
+    QPushButton *save_;
 };

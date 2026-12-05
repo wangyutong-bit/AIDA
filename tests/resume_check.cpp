@@ -1,0 +1,235 @@
+#include "folder_check.h"
+#include "mock_vision.h"
+#include "window_driver.h"
+
+#include "../src/canvas.h"
+#include "../src/window.h"
+
+#include <QComboBox>
+#include <QDir>
+#include <QJsonObject>
+#include <QLabel>
+#include <QListWidget>
+#include <QMenu>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QStyleOptionSlider>
+#include <QTest>
+
+namespace {
+using namespace Driver;
+const QStringList classes{"car", "Person", "traffic light"};
+
+QString text(Window &window, const char *name)
+{
+    return window.findChild<QLabel *>(name)->text();
+}
+}
+
+void FolderCheck::resume_data() { workflow_data(); }
+
+void FolderCheck::resume()
+{
+    QFETCH(QString, format);
+    const bool yolo = format == QStringLiteral("YOLO");
+    QTemporaryDir dir;
+    const QDir output(dir.filePath("output"));
+    const auto photos = dir.filePath("photos");
+    QVERIFY(dir.isValid() && fixture(photos, {1, 2, 10, 21}) && QDir().mkpath(output.path()));
+    MockVision server;
+    QVERIFY(setup(server));
+
+    {
+        Window window;
+        window.show();
+        QVERIFY(openTask(window, true, photos, output.path(), format, classes.join(u'\n')));
+        auto *approve = window.findChild<QPushButton *>("approveAll");
+        auto *save = window.findChild<QPushButton *>("saveImage");
+        QTRY_COMPARE(server.images(), (QList<int>{1}));
+        server.reply(0, {QJsonObject{{"label", "car"}, {"bbox_2d", QJsonArray{100, 150, 350, 550}}}});
+        QTRY_VERIFY(approve->isVisible());
+        approve->click();
+        save->click();
+        QCOMPARE(text(window, "imageProgress"), QStringLiteral("2 / 4"));
+        QTRY_COMPARE(server.images(), (QList<int>{1, 2}));
+        server.reply(1, {});
+        QTRY_COMPARE(text(window, "visionStatus"), QStringLiteral("识别完成 · 0 个候选框"));
+        approve->click();
+        save->click();
+        QCOMPARE(text(window, "imageProgress"), QStringLiteral("3 / 4"));
+        QCOMPARE(text(window, "saveProgress"), QStringLiteral("已保存 2 / 4"));
+        QTRY_COMPARE(server.images(), (QList<int>{1, 2, 10}));
+        QVERIFY(window.close());
+    }
+
+    const auto first = records(output, format, "1");
+    const auto second = records(output, format, "2");
+    QVERIFY(yolo ? first.startsWith("0 ") : first.contains("\"category_id\":1"));
+    {
+        Window window;
+        window.show();
+        QVERIFY(openTask(window, true, photos, output.path(), {}));
+        QCOMPARE(text(window, "filename"), QStringLiteral("10.png"));
+        QCOMPARE(text(window, "imageProgress"), QStringLiteral("3 / 4"));
+        QCOMPARE(text(window, "saveProgress"), QStringLiteral("已保存 2 / 4"));
+        auto *choices = window.findChild<QComboBox *>("suggestions");
+        QCOMPARE(choices->count(), classes.size() + 1);
+        for (int i = 0; i < classes.size(); ++i)
+            QCOMPARE(choices->itemText(i + 1), classes.at(i));
+        QTRY_COMPARE(server.images(), (QList<int>{1, 2, 10, 10}));
+
+        auto *previous = window.findChild<QPushButton *>("previousImage");
+        auto *list = window.findChild<QListWidget *>("annotations");
+        previous->click();
+        QCOMPARE(text(window, "visionStatus"), QStringLiteral("已恢复 · 已确认空图"));
+        QCOMPARE(list->count(), 0);
+        QVERIFY(!window.findChild<QPushButton *>("approveAll")->isVisible());
+        previous->click();
+        QCOMPARE(text(window, "visionStatus"), QStringLiteral("已恢复标注"));
+        QCOMPARE(list->count(), 1);
+        QVERIFY(list->item(0)->text().contains(QStringLiteral("car  ·  已确认")));
+        auto *canvas = window.findChild<Canvas *>();
+        QVERIFY(!window.findChild<QPushButton *>("editBox"));
+        auto *menu = boxMenu(window, *canvas, screenPoint(*canvas, {54, 40}));
+        QVERIFY(menu);
+        QCOMPARE(list->currentRow(), 0);
+        auto *rename = action(menu, QStringLiteral("修改类别"));
+        QVERIFY(pickClass(window, classes, QStringLiteral("traffic light"), [&] {
+            menu->hide();
+            rename->trigger();
+        }));
+        QVERIFY(window.findChild<QPushButton *>("saveImage")->isEnabled());
+        window.activateWindow();
+        canvas->setFocus();
+        QTest::qWait(60);
+        QTest::keyClick(canvas, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE(text(window, "imageProgress"), QStringLiteral("2 / 4"));
+        QCOMPARE(text(window, "saveProgress"), QStringLiteral("已保存 2 / 4"));
+        const auto revised = records(output, format, "1");
+        QVERIFY(yolo ? revised.startsWith("2 ") : revised.contains("\"category_id\":3"));
+        QCOMPARE(records(output, format, "2"), second);
+
+        auto *draw = window.findChild<QPushButton *>("drawBox");
+        const auto start = screenPoint(*canvas, {140, 62});
+        const auto end = screenPoint(*canvas, {202, 98});
+        const auto center = screenPoint(*canvas, {171, 80});
+        const auto add = [&] {
+            draw->setChecked(true);
+            QTest::mousePress(canvas, Qt::LeftButton, {}, start);
+            return pickClass(window, classes, QStringLiteral("car"), [&] {
+                QTest::mouseRelease(canvas, Qt::LeftButton, {}, end);
+            });
+        };
+        const auto remove = [&] {
+            auto *context = boxMenu(window, *canvas, center);
+            if (!context)
+                return false;
+            auto *deleteBox = action(context, QStringLiteral("删除框"));
+            context->hide();
+            deleteBox->trigger();
+            return true;
+        };
+
+        previous->click();
+        QVERIFY(add());
+        QCOMPARE(list->count(), 2);
+        const auto added = records(output, format, "1");
+        QVERIFY(yolo ? added.split('\n').size() == 3 : added.contains("\"category_id\":1"));
+        QCOMPARE(text(window, "imageProgress"), QStringLiteral("1 / 4"));
+        QVERIFY(remove());
+        QCOMPARE(list->count(), 1);
+        const auto remaining = records(output, format, "1");
+        QVERIFY(yolo ? remaining == revised : remaining.contains("\"category_id\":3") && !remaining.contains("\"category_id\":1"));
+        QCOMPARE(records(output, format, "2"), second);
+
+        window.findChild<QPushButton *>("nextImage")->click();
+        QVERIFY(add());
+        QCOMPARE(list->count(), 1);
+        const auto only = records(output, format, "2");
+        QVERIFY(yolo ? only.startsWith("0 ") : only.contains("\"category_id\":1"));
+        QVERIFY(remove());
+        QCOMPARE(list->count(), 0);
+        QCOMPARE(records(output, format, "2"), only);
+        window.findChild<QPushButton *>("approveAll")->click();
+        QCOMPARE(records(output, format, "2"), second);
+        QCOMPARE(records(output, format, "1"), remaining);
+        QCOMPARE(text(window, "imageProgress"), QStringLiteral("2 / 4"));
+        QCOMPARE(text(window, "saveProgress"), QStringLiteral("已保存 2 / 4"));
+        QCOMPARE(server.images().count(1), 1);
+        QCOMPARE(server.images().count(2), 1);
+        QVERIFY(window.close());
+    }
+
+    Output finish(output.path(), yolo ? DatasetFormat::Yolo : DatasetFormat::Coco, classes);
+    QString error;
+    for (const auto name : {"10.png", "21.png"}) {
+        const auto source = QDir(photos).filePath(QString::fromLatin1(name));
+        QVERIFY2(finish.save(source, readImage(source), {}, &error), qPrintable(error));
+    }
+    const auto before = server.images();
+    Window complete;
+    complete.show();
+    QVERIFY(openTask(complete, true, photos, output.path(), {}));
+    QCOMPARE(text(complete, "filename"), QStringLiteral("21.png"));
+    QCOMPARE(text(complete, "saveProgress"), QStringLiteral("已保存 4 / 4"));
+    QTest::qWait(150);
+    QCOMPARE(server.images(), before);
+    qInfo() << format << "requests after reopening:" << before;
+}
+
+void FolderCheck::resumeCollision()
+{
+    QTemporaryDir dir;
+    const auto photos = dir.filePath("photos");
+    const auto output = dir.filePath("output");
+    QVERIFY(dir.isValid() && fixture(photos, {1, 2}) && QDir().mkpath(output));
+    const auto first = QDir(photos).filePath("1.png");
+    const auto second = QDir(photos).filePath("1.bmp");
+    const auto firstImage = readImage(first);
+    const auto secondImage = readImage(QDir(photos).filePath("2.png"));
+    QVERIFY(secondImage.save(second));
+    QString error;
+    const Annotation box{QRectF(20, 22, 40, 42), QStringLiteral("car"), true};
+    Output writer(output, DatasetFormat::Yolo, classes);
+    QVERIFY2(writer.save(first, firstImage, {box}, &error), qPrintable(error));
+    QVERIFY2(writer.save(second, secondImage, {}, &error), qPrintable(error));
+
+    Output reopened(output, DatasetFormat::Yolo, {});
+    SavedBoxes boxes;
+    const std::atomic_bool stop{false};
+    QVERIFY2(reopened.restore({second, first}, boxes, stop, &error), qPrintable(error));
+    QCOMPARE(reopened.classes(), classes);
+    QCOMPARE(boxes.size(), 2);
+    QVERIFY(boxes.value(second).isEmpty());
+    QCOMPARE(boxes.value(first).size(), 1);
+    QVERIFY(boxes.value(first).front().approved);
+    QVERIFY2(reopened.save(first, firstImage, {}, &error), qPrintable(error));
+    QCOMPARE(QDir(output + QStringLiteral("/labels")).entryList(QDir::Files).size(), 2);
+    QCOMPARE(QDir(output + QStringLiteral("/images")).entryList(QDir::Files).size(), 2);
+}
+
+void FolderCheck::scrollBar()
+{
+    Window window;
+    window.show();
+    auto *list = window.findChild<QListWidget *>("annotations");
+    for (int i = 1; i <= 93; ++i)
+        list->addItem(QStringLiteral("%1  house  ·  已确认").arg(i));
+    auto *bar = list->verticalScrollBar();
+    QTRY_VERIFY(bar->isVisible() && bar->maximum() > 0);
+    QCOMPARE(list->verticalScrollMode(), QAbstractItemView::ScrollPerPixel);
+    QStyleOptionSlider option;
+    option.initFrom(bar);
+    option.orientation = Qt::Vertical;
+    option.minimum = bar->minimum();
+    option.maximum = bar->maximum();
+    option.pageStep = bar->pageStep();
+    const auto rect = bar->style()->subControlRect(QStyle::CC_ScrollBar, &option, QStyle::SC_ScrollBarAddLine, bar);
+    QVERIFY(rect.isEmpty());
+    const auto image = bar->grab().toImage();
+    const auto x = image.width() / 2;
+    bool styled = false;
+    for (int y = 0; y < image.height(); ++y)
+        styled = styled || image.pixelColor(x, y) == QColor("#8a88a1");
+    QVERIFY(styled);
+}

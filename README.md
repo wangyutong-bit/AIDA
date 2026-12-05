@@ -1,23 +1,104 @@
-# AIDA
+<h1 align="center">
+  <img src="assets/aida-wordmark.png" width="280" alt="AIDA">
+</h1>
 
-AIDA 是一款 C++17 / Qt 6 桌面图像标注工具。首版支持中英文标注指令、候选框审核和 YOLO、COCO 检测标注导出。
+<p align="center"><strong>Artificial Intelligence Data Annotation</strong></p>
+<p align="center">面向目标检测数据集的桌面标注工具。用中英文指令生成候选框，审核后保存为 YOLO 或 COCO。</p>
 
-## 使用
+<p align="center">
+  <a href="#aida-quick-start">快速开始</a> · <a href="#aida-build">从源码构建</a> · <a href="#aida-vision-api">视觉 API</a>
+</p>
 
-1. 点击 **视觉 API 设置**，填写阿里云百炼北京地域的业务空间 ID 和 API Key。也可以在启动应用前设置环境变量 `DASHSCOPE_WORKSPACE_ID` 和 `DASHSCOPE_API_KEY`。界面输入的密钥仅保存在当前进程内存。
-2. 打开图片。点击 **识别图中对象** 查看类别建议，或输入“框出图中所有人” / `Annotate all people in this image`，点击 **生成候选框**。这两项操作会把当前图片发送给百炼的 `qwen3-vl-plus`。
-3. 选框后可以拖动框或角点、改类别、删除误检。点击 **补画框** 后可拖出新框并输入类别。逐个接受候选框，也可以检查后一次确认全部。空图需要点击 **确认图中无目标**。
-4. 选择 YOLO 或 COCO，指定导出位置。AIDA 新建子目录，写入 PNG 图像与对应标注。YOLO 导出还包含 `classes.txt`，按行号记录从 0 开始的类别编号。类别顺序保存在当前用户的 AIDA 设置中。
+## 功能
 
-## 构建
+- **AI 辅助标注** — 用中英文指令查找目标，或为整个文件夹指定一份英文类别清单。
+- **人工审核** — 在画布上拖动、缩放、补画候选框。右键框或列表条目可接受标注、改类别或删除。
+- **文件夹逐张标注** — 优先识别当前图，只预识别下一张。审核保存后自动前进，已保存的图可返回修改。
+- **断点续标** — 重新打开原图片目录和输出目录，恢复类别顺序、已保存的框和确认过的空图，从第一张未保存的图继续。
+- **YOLO 与 COCO** — 写入标准检测框标注，使用稳定的类别编号。再次保存更新当前图片对应的记录。
 
-安装 C++17 编译器、CMake 3.21 或更高版本，以及配套的 Qt 6.5+ Widgets 和 Network 模块。
+<a name="aida-quick-start"></a>
+
+## 快速开始
+
+1. 在 **视觉 API** 中选择已有配置，或填写提供商、接口 URL、模型 ID 和 API Key。开启 AI 识别时，待识别图片会发送至配置的接口。
+2. 从 **打开** 菜单选择单张图片或图片文件夹，再选择输出目录和 YOLO 或 COCO。新建文件夹任务时，每行输入一个英文类别，例如 `person` 或 `traffic light`。
+3. 审核候选框。单图模式也可输入「框出所有人」后点击 **生成框**。识别失败可重试，等待时也可选择 **转为手工审核**。零候选框的图片仍需明确 **确认空图**。
+4. 点击 **保存** 或按 `Ctrl+S`。文件夹模式会在保存成功后进入下一张。重新打开同一任务，AIDA 会读取输出目录已有的进度。
+
+| 操作 | 快捷键或入口 |
+| --- | --- |
+| 保存当前图片 | `Ctrl+S` |
+| 上一张 / 下一张 | `←` / `→` |
+| 进入补画模式 | 在画布上按 `B`，或点击 **补画框** |
+| 取消补画 | `Esc`，或再次点击 **补画框** |
+| 编辑当前框 | 右键画布中的框，或右键标注列表条目 |
+
+返回已保存的图片后，加框或删框会直接更新原标注。删掉最后一框时，确认空图后才写入。类别筛选只影响画布和列表的显示，保存时会检查整张图是否仍有待审框。
+
+<a name="aida-build"></a>
+
+## 从源码构建
+
+Windows 构建需要 Visual Studio 的 **使用 C++ 的桌面开发** 工作负载、CMake 3.21+，以及包含 Widgets、Network 和 Concurrent 模块的 Qt 6.5+ MSVC 套件。
+
+在仓库根目录运行以下 PowerShell 命令，将 `$aidaQt` 改为本机的 Qt 套件目录。
 
 ```powershell
-cmake -S . -B build -DCMAKE_PREFIX_PATH="你的 Qt 套件目录"
+$aidaQt = 'C:\Qt\6.8.3\msvc2022_64'
+cmake -S . -B build "-DCMAKE_PREFIX_PATH=$aidaQt"
 cmake --build build --config Release
+& "$aidaQt\bin\windeployqt.exe" .\build\Release\AIDA.exe
+& .\build\Release\AIDA.exe
 ```
 
-使用 Visual Studio 生成器时，产物位于 `build/Release/AIDA.exe`。从资源管理器直接运行前，使用 Qt 套件中的 `windeployqt.exe` 部署运行库。
+### 回归测试
+
+测试需要 Qt Test。测试使用本地模拟视觉 API，覆盖延迟回包、识别失败、逐张保存和 YOLO / COCO 续标。
+
+```powershell
+cmake -S . -B build "-DCMAKE_PREFIX_PATH=$aidaQt" -DAIDA_BUILD_TESTS=ON
+cmake --build build --config Release
+$env:PATH = "$aidaQt\bin;$env:PATH"
+ctest --test-dir build -C Release --output-on-failure
+```
+
+<a name="aida-vision-api"></a>
+
+## 视觉 API
+
+| 提供商 | 默认模型 | 环境变量 |
+| --- | --- | --- |
+| 阿里云百炼 | `qwen3-vl-plus` | `DASHSCOPE_API_KEY`、`DASHSCOPE_WORKSPACE_ID` |
+| OpenAI | `gpt-4.1-mini` | `OPENAI_API_KEY` |
+| Google Gemini | `gemini-3.6-flash` | `GEMINI_API_KEY` |
+| 自定义（OpenAI 兼容） | 在配置中填写 | 在配置中填写 API Key |
+
+所有提供商的 URL 均可编辑。自定义接口可填写根地址（例如 `https://example.com/v1`）或完整接口地址，并需支持带 Base64 数据 URL 的 `image_url` 消息。云端地址使用 HTTPS，本机回环地址也支持 HTTP。
+
+自定义接口可在 Chat Completions 的响应内容中返回如下 JSON。`bbox_2d` 的坐标顺序为 `[x_min, y_min, x_max, y_max]`，相对于整张图归一化到 0–1000。
+
+```json
+{"objects":[{"label":"person","bbox_2d":[140,90,440,780]}]}
+```
+
+Windows 使用当前用户的 DPAPI 保存 API Key，其他平台的密钥保留在当前进程。更换提供商或 URL 时需填写新接口的密钥。
+
+## 输出结构
+
+| 格式 | 输出内容 | 类别编号 |
+| --- | --- | --- |
+| YOLO | `images/`、`labels/`、`classes.txt` | 按类别清单顺序从 0 开始 |
+| COCO | `images/`、`annotations.json` | 按类别清单顺序从 1 开始 |
+
+## 项目结构
+
+- `src/` — C++17 和 Qt Widgets 应用源码
+- `tests/` — Qt Test 回归测试和模拟视觉 API
+- `assets/` — AIDA 图标与界面资源
+
+## 许可证
+
+AIDA 使用 [MIT 许可证](LICENSE)。
 
 [阿里云百炼视觉 API 文档](https://help.aliyun.com/zh/model-studio/qwen-vl-compatible-with-openai)

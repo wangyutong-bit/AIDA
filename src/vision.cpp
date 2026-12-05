@@ -1,73 +1,49 @@
 #include "vision.h"
 
+#include "crops.h"
+#include "protocol.h"
+
 #include <QBuffer>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QRegularExpression>
-#include <QUrl>
+#include <QSet>
 
-#include <cmath>
+#include <algorithm>
+#include <utility>
 
 namespace {
-QString cleanLabel(const QJsonValue &value)
+QByteArray encode(const QImage &image)
 {
-    const QString label = value.toString().simplified();
-    return label.size() <= 80 ? label : QString{};
+    QByteArray jpeg;
+    QBuffer buffer(&jpeg);
+    buffer.open(QIODevice::WriteOnly);
+    return image.save(&buffer, "JPEG", 91) ? jpeg : QByteArray{};
+}
 }
 
-Annotation parseBox(const QJsonValue &value, const QSize &imageSize)
+VisionInput VisionClient::prepare(const QImage &image)
 {
-    const QJsonObject item = value.toObject();
-    const auto coords = item.value("bbox_2d").toArray();
-    const QString label = cleanLabel(item.value("label"));
-    if (label.isEmpty() || coords.size() != 4)
+    if (image.isNull())
         return {};
-    for (const auto coord : coords) {
-        const double number = coord.toDouble(-1);
-        if (!coord.isDouble() || !std::isfinite(number) || number < 0 || number > 1000
-            || std::floor(number) != number)
-            return {};
-    }
-
-    const auto project = [&coords, &imageSize](int i) {
-        return QPointF(coords[i].toDouble() * imageSize.width() / 1000.0,
-                       coords[i + 1].toDouble() * imageSize.height() / 1000.0);
-    };
-    const QRectF bounds(project(0), project(2));
-    return bounds.isValid() ? Annotation{bounds, label, false} : Annotation{};
-}
-}
-
-VisionClient::VisionClient(QObject *parent)
-    : QObject(parent)
-{
-    configure(qEnvironmentVariable("DASHSCOPE_WORKSPACE_ID"), qEnvironmentVariable("DASHSCOPE_API_KEY"));
-}
-
-bool VisionClient::configured() const { return !workspace_.isEmpty() && !apiKey_.isEmpty(); }
-
-QString VisionClient::workspace() const { return workspace_; }
-
-bool VisionClient::configure(const QString &workspace, const QString &apiKey)
-{
-    static const QRegularExpression validWorkspace(QStringLiteral("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"));
-    static const QRegularExpression validKey(QStringLiteral("^[!-~]+$"));
-    const QString id = workspace.trimmed();
-    const QString key = apiKey.trimmed();
-    if (!validWorkspace.match(id).hasMatch() || !validKey.match(key).hasMatch())
-        return false;
-    workspace_ = id;
-    apiKey_ = key.toLatin1();
-    return true;
+    const QImage input = qMax(image.width(), image.height()) > 1536
+        ? image.scaled(1536, 1536, Qt::KeepAspectRatio, Qt::SmoothTransformation) : image;
+    return {image.size(), encode(input)};
 }
 
 void VisionClient::suggest(const QImage &image) { request(image, {}); }
 
 void VisionClient::detect(const QImage &image, const QString &instruction) { request(image, instruction); }
+
+void VisionClient::detectAllowed(const VisionInput &input, const QStringList &classes)
+{
+    const auto labels = QJsonDocument(QJsonArray::fromStringList(classes)).toJson(QJsonDocument::Compact);
+    sendImage(input, QStringLiteral("Detect all visible instances belonging to these allowed classes: %1. "
+        "Use the exact class names in the list. Omit uncertain instances and anything outside the list.")
+        .arg(QString::fromUtf8(labels)), classes, {});
+}
 
 void VisionClient::cancel()
 {
@@ -80,106 +56,235 @@ void VisionClient::cancel()
 
 void VisionClient::request(const QImage &image, const QString &instruction)
 {
+    sendImage(prepare(image), instruction, {}, image);
+}
+
+void VisionClient::sendImage(const VisionInput &input, const QString &instruction,
+                             const QStringList &classes, const QImage &image)
+{
     cancel();
     if (!configured()) {
-        emit failed(QStringLiteral("请先填写百炼业务空间 ID 和 API Key。"));
+        emit failed(QStringLiteral("请先配置视觉 API。"));
         return;
     }
     const bool suggestion = instruction.isEmpty();
-    const QImage input = qMax(image.width(), image.height()) > 1536
-        ? image.scaled(1536, 1536, Qt::KeepAspectRatio, Qt::SmoothTransformation) : image;
-    QByteArray jpeg;
-    QBuffer buffer(&jpeg);
-    buffer.open(QIODevice::WriteOnly);
-    if (!input.save(&buffer, "JPEG", 91)) {
+    if (input.jpeg.isEmpty()) {
         emit failed(QStringLiteral("无法编码模型输入图像。"));
         return;
     }
 
     const QString description = QStringLiteral(
         "List up to 12 distinct, visible object categories that are suitable for bounding-box annotation. "
-        "Return short Chinese category nouns, without counts or duplicates. "
-        "Output only a JSON object with this structure: {\"labels\":[\"类别\"]}.");
-    const QString locate = QStringLiteral(
+        "Use short, lowercase, singular English category names only, without counts or duplicates. "
+        "Name the actual category and omit placeholders such as object, item, and unknown. "
+        "Output JSON only, using this structure: {\"labels\":[\"dog\"]}.");
+    const VisionProvider provider = config_.provider;
+    const bool yFirst = provider == VisionProvider::Gemini;
+    const QString field = yFirst ? QStringLiteral("box_2d") : QStringLiteral("bbox_2d");
+    const QString order = yFirst ? QStringLiteral("y_min, x_min, y_max, x_max")
+                                 : QStringLiteral("x_min, y_min, x_max, y_max");
+    const auto coordinateRange = provider == VisionProvider::DashScope ? QStringLiteral("0–999")
+                                                                      : QStringLiteral("0–1000");
+    const QString rules = classes.isEmpty() ? QStringLiteral(
         "Perform visual grounding for the following instruction in Chinese or English. "
-        "Return one object per matching visible instance. For each object return a short singular "
-        "class label in the instruction language and bbox_2d = [x_min, y_min, x_max, y_max]. "
-        "Use the Qwen normalized integer coordinate convention [0,999], relative to the full image. "
-        "Output only JSON in the form {\"objects\":[{\"label\":\"class\",\"bbox_2d\":[10,20,200,300]}]}. "
-        "Use an empty objects array if no instance matches.\nInstruction: %1").arg(instruction);
-    const QString dataUrl = QStringLiteral("data:image/jpeg;base64,") + QString::fromLatin1(jpeg.toBase64());
-    const QJsonObject user{
-        {"role", "user"}, {"content", QJsonArray{
-            QJsonObject{{"type", "image_url"}, {"image_url", QJsonObject{{"url", dataUrl}}}},
-            QJsonObject{{"type", "text"}, {"text", suggestion ? description : locate}}
-        }}
-    };
-    const QJsonObject requestBody{
-        {"model", "qwen3-vl-plus"}, {"stream", false}, {"enable_thinking", false},
-        {"messages", QJsonArray{user}}, {"temperature", 0}, {"max_tokens", suggestion ? 256 : 4096}
-    };
-    const QUrl endpoint(QStringLiteral("https://%1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions")
-                        .arg(workspace_));
-    QNetworkRequest http(endpoint);
+        "Return one object per matching visible instance. Always use a short, lowercase, singular "
+        "English class label, even if the instruction is in Chinese. Name what the instance is, "
+        "for example bicycle, tomato, or traffic cone. Never use object, item, or unknown as a label. "
+        "Use an empty label if the instance cannot be identified. ") : QStringLiteral(
+        "Return one object per visible instance of an allowed class. Ignore generic labels such as object. ");
+    const QString locate = rules + QStringLiteral(
+        "Return %1 = [%2]. "
+        "Use integer coordinates normalized to %3 relative to the full image. "
+        "Output only JSON in the form {\"objects\":[{\"label\":\"bicycle\",\"%1\":[10,20,200,300]}]}. "
+        "This is a format example. "
+        "Use an empty objects array if no instance matches.\nInstruction: %4").arg(field, order, coordinateRange, instruction);
+    post(Protocol::body(config_, suggestion ? description : locate, input.jpeg, suggestion),
+         [this, suggestion, image, yFirst, classes, size = input.size](const Response &response) {
+        if (!response.error.isEmpty()) {
+            emit failed(response.error, response.details);
+            return;
+        }
+        const auto entries = Protocol::items(response.text, suggestion);
+        if (!entries.isArray()) {
+            emit failed(suggestion ? QStringLiteral("模型响应中没有可读的对象列表。")
+                                   : QStringLiteral("模型响应中没有可读的候选框 JSON。"), response.details);
+            return;
+        }
+
+        const auto items = entries.toArray();
+        if (!suggestion) {
+            QVector<Annotation> boxes;
+            for (const auto item : items) {
+                auto box = Protocol::box(item, size, yFirst);
+                if (!classes.isEmpty()) {
+                    const auto label = item.toObject().value("label").toString().simplified();
+                    if (label.isEmpty() || sameCategory(label, QStringLiteral("object")))
+                        continue;
+                    const auto match = std::find_if(classes.cbegin(), classes.cend(), [&label](const QString &name) {
+                        return sameCategory(label, name);
+                    });
+                    if (match == classes.cend())
+                        continue;
+                    box.label = *match;
+                }
+                if (!box.bounds.isValid()) {
+                    emit failed(QStringLiteral("候选框坐标无效。"), response.details);
+                    return;
+                }
+                boxes.append(box);
+            }
+            if (classes.isEmpty())
+                classify(image, std::move(boxes));
+            else
+                emit boxesReady(boxes);
+            return;
+        }
+        QStringList names;
+        for (const auto item : items) {
+            const auto label = Protocol::label(item);
+            if (!label.isEmpty())
+                names.append(label);
+        }
+        translate(names, [this, names, details = response.details](const QHash<QString, QString> &resolved) {
+            QStringList labels;
+            for (const QString &name : names) {
+                const auto label = resolved.value(name);
+                if (!label.isEmpty() && !labels.contains(label))
+                    labels.append(label);
+            }
+            if (labels.isEmpty() && !names.isEmpty()) {
+                emit failed(QStringLiteral("无法将模型返回的类别转换成英文。"), details);
+                return;
+            }
+            emit suggestionsReady(labels);
+        });
+    });
+}
+
+void VisionClient::classify(const QImage &image, QVector<Annotation> boxes, int start)
+{
+    Crops crops(image, boxes, start);
+    const auto jpeg = crops.image().isNull() ? QByteArray{} : encode(crops.image());
+    if (jpeg.isEmpty()) {
+        deliver(std::move(boxes));
+        return;
+    }
+
+    const QString prompt = QStringLiteral(
+        "Identify what is shown in each numbered image crop. The printed number above each crop is its ID. "
+        "Use the most specific short, singular English class name you can identify from that crop. "
+        "Leave the label empty if uncertain. Never use generic labels such as object, item, or unknown. "
+        "Return only JSON in the form {\"labels\":[{\"id\":1,\"label\":\"bicycle\"}]}. "
+        "The example is only the format. Use the exact crop IDs and actual classes from the image.");
+    post(Protocol::body(config_, prompt, jpeg, false),
+         [this, image, boxes = std::move(boxes), crops = std::move(crops)](const Response &response) mutable {
+        if (response.error.isEmpty()) {
+            for (const auto item : Protocol::items(response.text, true).toArray()) {
+                const auto result = item.toObject();
+                const auto value = result.value("id");
+                const int id = value.isString() ? value.toString().toInt() : value.toInt();
+                if (id > 0 && crops.has(id - 1) && boxes[id - 1].label.isEmpty())
+                    boxes[id - 1].label = Protocol::label(result);
+            }
+        }
+        classify(image, std::move(boxes), crops.next());
+    });
+}
+
+void VisionClient::deliver(QVector<Annotation> boxes)
+{
+    QStringList labels;
+    labels.reserve(boxes.size());
+    for (const auto &box : boxes)
+        labels.append(box.label);
+    translate(labels, [this, boxes = std::move(boxes)](const QHash<QString, QString> &resolved) mutable {
+        for (auto &box : boxes)
+            box.label = resolved.value(box.label);
+        emit boxesReady(boxes);
+    });
+}
+
+void VisionClient::translate(const QStringList &labels, std::function<void(const QHash<QString, QString> &)> finish)
+{
+    QHash<QString, QString> resolved;
+    QSet<QString> untranslated;
+    for (const auto &label : labels) {
+        if (label.isEmpty() || resolved.contains(label) || untranslated.contains(label))
+            continue;
+        const QString english = Protocol::english(label);
+        if (english.isEmpty())
+            untranslated.insert(label);
+        else
+            resolved.insert(label, english);
+    }
+    if (untranslated.isEmpty()) {
+        finish(resolved);
+        return;
+    }
+
+    const auto source = QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(untranslated.values()))
+                                              .toJson(QJsonDocument::Compact));
+    const QString prompt = QStringLiteral(
+        "Translate the following object category names to short, singular English labels. "
+        "Copy each source string exactly. Return only JSON using this structure: "
+        "{\"labels\":[{\"source\":\"original\",\"label\":\"english\"}]}.\nInput: %1").arg(source);
+    post(Protocol::body(config_, prompt, {}, false),
+         [resolved = std::move(resolved), untranslated = std::move(untranslated),
+          finish = std::move(finish)](const Response &response) mutable {
+        if (response.error.isEmpty()) {
+            for (const auto item : Protocol::items(response.text, true).toArray()) {
+                const auto object = item.toObject();
+                const auto original = object.value("source").toString();
+                const auto english = Protocol::label(object.value("label"));
+                if (untranslated.contains(original) && isEnglishCategory(english))
+                    resolved.insert(original, english.toLower());
+            }
+        }
+        finish(resolved);
+    });
+}
+
+void VisionClient::post(const QJsonObject &body, std::function<void(const Response &)> finish)
+{
+    const auto provider = config_.provider;
+    const auto key = apiKey_;
+    QNetworkRequest http(Protocol::url(config_));
     http.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    http.setRawHeader("Authorization", "Bearer " + apiKey_);
+    if (provider == VisionProvider::Gemini)
+        http.setRawHeader("x-goog-api-key", key);
+    else
+        http.setRawHeader("Authorization", "Bearer " + key);
     http.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     http.setTransferTimeout(180000);
-    auto *reply = network_.post(http, QJsonDocument(requestBody).toJson(QJsonDocument::Compact));
+    auto *reply = network_.post(http, QJsonDocument(body).toJson(QJsonDocument::Compact));
     active_ = reply;
-    connect(reply, &QNetworkReply::finished, this, [this, reply, suggestion, size = image.size(), key = apiKey_] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, provider, key, finish = std::move(finish)] {
         reply->deleteLater();
         if (active_ != reply)
             return;
         active_.clear();
 
-        const QJsonObject response = QJsonDocument::fromJson(reply->readAll()).object();
-        if (reply->error() != QNetworkReply::NoError) {
+        const QByteArray raw = reply->readAll();
+        const QJsonDocument document = QJsonDocument::fromJson(raw);
+        const QJsonObject response = document.object();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
             QString detail = response.value("error").toObject().value("message").toString();
             if (detail.isEmpty())
-                detail = response.value("message").toString(reply->errorString());
+                detail = response.value("message").toString();
+            if (detail.isEmpty())
+                detail = status ? QStringLiteral("HTTP %1").arg(status) : reply->errorString();
             detail.replace(QString::fromLatin1(key), QStringLiteral("••••"));
-            emit failed(QStringLiteral("百炼请求失败。%1").arg(detail.simplified().left(240)));
+            finish({{}, QStringLiteral("%1 请求失败。%2").arg(providerName(provider), detail.simplified().left(240)), {}});
             return;
         }
-        const auto choices = response.value("choices").toArray();
-        const auto completion = choices.isEmpty() ? QJsonObject{} : choices.first().toObject();
-        if (completion.value("finish_reason").toString() == QStringLiteral("length")) {
-            emit failed(QStringLiteral("模型输出达到长度上限。请缩小标注目标范围。"));
-            return;
-        }
-        auto payload = completion.value("message").toObject().value("content").toString().trimmed();
-        static const QRegularExpression fenced(QStringLiteral("^```(?:json)?\\s*(.*?)\\s*```$"),
-                                               QRegularExpression::DotMatchesEverythingOption
-                                                   | QRegularExpression::CaseInsensitiveOption);
-        const auto match = fenced.match(payload);
-        if (match.hasMatch())
-            payload = match.captured(1);
-        const QJsonObject result = QJsonDocument::fromJson(payload.toUtf8()).object();
-        const auto entries = result.value(suggestion ? QStringLiteral("labels") : QStringLiteral("objects"));
-        if (!entries.isArray()) {
-            emit failed(QStringLiteral("模型没有返回有效的标注数据，请重试。"));
-            return;
-        }
-        if (suggestion) {
-            QStringList labels;
-            for (const auto item : entries.toArray()) {
-                const QString label = cleanLabel(item);
-                if (!label.isEmpty() && !labels.contains(label, Qt::CaseInsensitive))
-                    labels.append(label);
-            }
-            emit suggestionsReady(labels);
-            return;
-        }
-        QVector<Annotation> boxes;
-        for (const auto item : entries.toArray()) {
-            const Annotation box = parseBox(item, size);
-            if (!box.bounds.isValid()) {
-                emit failed(QStringLiteral("模型返回了无效的框坐标，请重试。"));
-                return;
-            }
-            boxes.append(box);
-        }
-        emit boxesReady(boxes);
+        const auto completion = document.isArray()
+            ? Protocol::Reply{QString::fromUtf8(raw), false} : Protocol::reply(response, provider);
+        auto details = completion.text.trimmed();
+        if (details.isEmpty())
+            details = QString::fromUtf8(raw).trimmed();
+        details.replace(QString::fromLatin1(key), QStringLiteral("••••"));
+        details = details.left(2000);
+        finish({completion.text, completion.truncated ? QStringLiteral("模型输出达到长度上限。") : QString{}, details});
     });
 }

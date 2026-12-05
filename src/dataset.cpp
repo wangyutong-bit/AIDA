@@ -1,11 +1,14 @@
 #include "dataset.h"
+#include "dataset_rows.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QTemporaryDir>
 
 namespace {
@@ -17,11 +20,70 @@ bool writeFile(const QString &path, const QByteArray &content, QString *error)
     *error = QStringLiteral("无法写入 %1。%2").arg(QFileInfo(path).fileName(), file.errorString());
     return false;
 }
+
+class Bundle {
+public:
+    Bundle(const QDir &directory, const QStringList &classes, DatasetFormat format)
+        : directory_(directory), classes_(classes), yolo_(format == DatasetFormat::Yolo) {}
+
+    bool start(QString *error);
+    bool add(const QString &name, const QImage &image, const QVector<Annotation> &boxes, QString *error);
+    bool finish(QString *error) const;
+
+private:
+    QDir directory_;
+    const QStringList &classes_;
+    bool yolo_;
+    QSet<QString> names_;
+    QJsonArray images_;
+    QJsonArray objects_;
+};
+
+bool Bundle::start(QString *error)
+{
+    if (directory_.mkdir(QStringLiteral("images")) && (!yolo_ || directory_.mkdir(QStringLiteral("labels"))))
+        return true;
+    *error = QStringLiteral("无法创建图像或标签目录。");
+    return false;
 }
 
-bool exportDataset(const QString &destination, const QString &imageName, const QImage &image,
-                   const QVector<Annotation> &boxes, const QStringList &classes,
-                   DatasetFormat format, QString *error)
+bool Bundle::add(const QString &name, const QImage &image, const QVector<Annotation> &boxes, QString *error)
+{
+    QString base = name;
+    for (int suffix = 2; names_.contains(base.toCaseFolded()); ++suffix)
+        base = QStringLiteral("%1-%2").arg(name).arg(suffix);
+    names_.insert(base.toCaseFolded());
+    const auto imageFile = QStringLiteral("images/%1.png").arg(base);
+    if (!image.save(directory_.filePath(imageFile), "PNG")) {
+        *error = QStringLiteral("无法保存导出图像 %1。").arg(base);
+        return false;
+    }
+
+    const auto id = images_.size() + 1;
+    QByteArray labels;
+    if (!makeRows(image, boxes, classes_, labels, yolo_ ? nullptr : &objects_, {}, id, objects_.size() + 1, error))
+        return false;
+    if (yolo_)
+        return writeFile(directory_.filePath(QStringLiteral("labels/%1.txt").arg(base)), labels, error);
+    images_.append(QJsonObject{{"id", id}, {"file_name", imageFile}, {"width", image.width()}, {"height", image.height()}});
+    return true;
+}
+
+bool Bundle::finish(QString *error) const
+{
+    if (yolo_) {
+        return writeFile(directory_.filePath(QStringLiteral("classes.txt")), classFile(classes_), error);
+    }
+    QJsonArray categories;
+    for (const auto &label : classes_)
+        categories.append(QJsonObject{{"id", categories.size() + 1}, {"name", label}});
+    const QJsonObject data{{"images", images_}, {"categories", categories}, {"annotations", objects_}};
+    return writeFile(directory_.filePath(QStringLiteral("annotations.json")), QJsonDocument(data).toJson(), error);
+}
+
+template<class WriteImages>
+bool publish(const QString &destination, const QStringList &classes, DatasetFormat format,
+             QString *error, WriteImages writeImages)
 {
     const QFileInfo output(destination);
     QDir parent(output.absolutePath());
@@ -29,71 +91,92 @@ bool exportDataset(const QString &destination, const QString &imageName, const Q
         *error = QStringLiteral("请选择一个尚不存在的导出目录，其上级目录必须存在。");
         return false;
     }
-
     QTemporaryDir staging(parent.filePath(QStringLiteral(".aida-export-XXXXXX")));
     if (!staging.isValid()) {
         *error = staging.errorString();
         return false;
     }
-    QDir bundle(staging.path());
-    const QString imageFile = QStringLiteral("images/%1.png").arg(imageName);
-    if (!bundle.mkdir(QStringLiteral("images")) || !image.save(bundle.filePath(imageFile), "PNG")) {
-        *error = QStringLiteral("无法保存导出图像。");
+    Bundle bundle(QDir(staging.path()), classes, format);
+    if (!bundle.start(error) || !writeImages(bundle) || !bundle.finish(error))
         return false;
-    }
-
-    QByteArray yolo;
-    QJsonArray objects;
-    const QRectF imageArea(QPointF(0, 0), QSizeF(image.size()));
-    for (const Annotation &box : boxes) {
-        const int category = classes.indexOf(box.label);
-        const QRectF rect = box.bounds.intersected(imageArea);
-        if (!box.approved || category < 0 || rect.isEmpty()) {
-            *error = QStringLiteral("导出前请确认所有标注及其类别。");
-            return false;
-        }
-        if (format == DatasetFormat::Yolo) {
-            const auto number = [](double value) { return QByteArray::number(value, 'f', 8); };
-            yolo += QByteArray::number(category) + ' ' + number(rect.center().x() / image.width())
-                + ' ' + number(rect.center().y() / image.height())
-                + ' ' + number(rect.width() / image.width())
-                + ' ' + number(rect.height() / image.height()) + '\n';
-        } else {
-            objects.append(QJsonObject{
-                {"id", objects.size() + 1}, {"image_id", 1}, {"category_id", category + 1},
-                {"bbox", QJsonArray{rect.x(), rect.y(), rect.width(), rect.height()}},
-                {"area", rect.width() * rect.height()}, {"iscrowd", 0},
-                {"segmentation", QJsonArray{}}
-            });
-        }
-    }
-
-    if (format == DatasetFormat::Yolo) {
-        if (!bundle.mkdir(QStringLiteral("labels"))) {
-            *error = QStringLiteral("无法创建标签目录。");
-            return false;
-        }
-        if (!writeFile(bundle.filePath(QStringLiteral("labels/%1.txt").arg(imageName)), yolo, error)
-            || !writeFile(bundle.filePath(QStringLiteral("classes.txt")),
-                          (classes.join(u'\n') + (classes.isEmpty() ? QString{} : QStringLiteral("\n"))).toUtf8(), error))
-            return false;
-    } else {
-        QJsonArray categories;
-        for (const QString &label : classes)
-            categories.append(QJsonObject{{"id", categories.size() + 1}, {"name", label}});
-        const QJsonObject data{
-            {"images", QJsonArray{QJsonObject{{"id", 1}, {"file_name", imageFile},
-                                               {"width", image.width()}, {"height", image.height()}}}},
-            {"categories", categories}, {"annotations", objects}
-        };
-        if (!writeFile(bundle.filePath(QStringLiteral("annotations.json")), QJsonDocument(data).toJson(), error))
-            return false;
-    }
-
     if (!parent.rename(QFileInfo(staging.path()).fileName(), output.fileName())) {
         *error = QStringLiteral("无法创建导出目录，目标名称可能已被占用。");
         return false;
     }
     staging.setAutoRemove(false);
     return true;
+}
+}
+
+QByteArray classFile(const QStringList &classes)
+{
+    auto names = classes.join(u'\n').toUtf8();
+    if (!classes.isEmpty())
+        names.append('\n');
+    return names;
+}
+
+bool makeRows(const QImage &image, const QVector<Annotation> &boxes, const QStringList &classes,
+              QByteArray &yolo, QJsonArray *objects, const QList<qint64> &ids,
+              qint64 imageId, qint64 objectId, QString *error)
+{
+    const QRectF imageArea(QPointF{}, QSizeF(image.size()));
+    for (const auto &box : boxes) {
+        const int category = classes.indexOf(box.label);
+        const QRectF rect = box.bounds.intersected(imageArea);
+        if (!box.approved || category < 0 || rect.isEmpty()) {
+            *error = QStringLiteral("保存前请确认所有标注及其类别。");
+            return false;
+        }
+        if (objects) {
+            objects->append(QJsonObject{
+                {"id", objectId++}, {"image_id", imageId}, {"category_id", ids.isEmpty() ? category + 1 : ids[category]},
+                {"bbox", QJsonArray{rect.x(), rect.y(), rect.width(), rect.height()}},
+                {"area", rect.width() * rect.height()}, {"iscrowd", 0}, {"segmentation", QJsonArray{}}
+            });
+        } else {
+            const auto number = [](double value) { return QByteArray::number(value, 'f', 8); };
+            yolo += QByteArray::number(category) + ' ' + number(rect.center().x() / image.width())
+                + ' ' + number(rect.center().y() / image.height()) + ' ' + number(rect.width() / image.width())
+                + ' ' + number(rect.height() / image.height()) + '\n';
+        }
+    }
+    return true;
+}
+
+QImage readImage(const QString &path, QString *error)
+{
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    auto image = reader.read();
+    if (image.isNull() && error)
+        *error = reader.errorString();
+    return image;
+}
+
+bool exportDataset(const QString &destination, const QString &imageName, const QImage &image,
+                   const QVector<Annotation> &boxes, const QStringList &classes,
+                   DatasetFormat format, QString *error)
+{
+    return publish(destination, classes, format, error, [&](Bundle &bundle) {
+        return bundle.add(imageName, image, boxes, error);
+    });
+}
+
+bool exportDataset(const QString &destination, const QVector<DatasetImage> &images,
+                   const QStringList &classes, DatasetFormat format, QString *error)
+{
+    return publish(destination, classes, format, error, [&](Bundle &bundle) {
+        for (const auto &entry : images) {
+            const QFileInfo file(entry.path);
+            const auto image = readImage(entry.path, error);
+            if (image.isNull()) {
+                *error = QStringLiteral("无法读取 %1。%2").arg(file.fileName(), *error);
+                return false;
+            }
+            if (!bundle.add(file.completeBaseName(), image, entry.boxes, error))
+                return false;
+        }
+        return true;
+    });
 }

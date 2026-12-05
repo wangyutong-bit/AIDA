@@ -1,0 +1,207 @@
+#include "dataset_rows.h"
+#include "dataset_files.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLockFile>
+#include <QSaveFile>
+
+using namespace DatasetFiles;
+
+namespace {
+bool compatible(const Catalog &catalog, const QStringList &classes, QString *error)
+{
+    if (classes.isEmpty())
+        return true;
+    for (int i = 0; i < catalog.names.size(); ++i) {
+        if (i >= classes.size() || !sameCategory(classes[i], catalog.names[i])) {
+            *error = QStringLiteral("输出文件夹的已有类别编号与本次清单不一致。请选择对应的类别顺序或其他输出文件夹。");
+            return false;
+        }
+    }
+    return true;
+}
+
+qint64 nextId(const QJsonArray &array)
+{
+    qint64 id = 0;
+    for (const auto value : array)
+        id = qMax(id, value.toObject().value("id").toInteger());
+    return id + 1;
+}
+
+qint64 setImage(QJsonArray &images, const QString &name, const QImage &image)
+{
+    for (const auto value : images) {
+        const auto entry = value.toObject();
+        if (entry.value("file_name").toString() == name)
+            return entry.value("id").toInteger();
+    }
+    const auto id = nextId(images);
+    images.append(QJsonObject{{"id", id}, {"file_name", name}, {"width", image.width()}, {"height", image.height()}});
+    return id;
+}
+
+bool stage(QSaveFile &file, const QByteArray &bytes, QString *error)
+{
+    if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size())
+        return true;
+    *error = QStringLiteral("无法写入 %1。%2").arg(file.fileName(), file.errorString());
+    return false;
+}
+
+bool commit(QSaveFile &file, QString *error)
+{
+    if (file.commit())
+        return true;
+    *error = QStringLiteral("无法保存 %1。%2").arg(file.fileName(), file.errorString());
+    return false;
+}
+
+}
+
+Output::Output(const QString &directory, DatasetFormat format, const QStringList &classes)
+    : directory_(directory), format_(format), classes_(classes) {}
+
+bool Output::check(QString *error) const
+{
+    Catalog catalog;
+    return readCatalog(QDir(directory_), format_, catalog, error) && compatible(catalog, classes_, error);
+}
+
+bool Output::save(const QString &source, const QImage &image, const QVector<Annotation> &boxes, QString *error)
+{
+    const QDir dir(directory_);
+    QLockFile lock(dir.filePath(QStringLiteral(".aida-save.lock")));
+    if (!lock.tryLock(0)) {
+        *error = QStringLiteral("无法取得输出文件夹的写入权限，或有另一个保存操作正在进行。");
+        return false;
+    }
+
+    Catalog catalog;
+    if (!readCatalog(dir, format_, catalog, error) || !compatible(catalog, classes_, error))
+        return false;
+    const bool yolo = format_ == DatasetFormat::Yolo;
+    auto categories = catalog.coco.value("categories").toArray();
+    const auto addClass = [&](const QString &name) {
+        for (int i = 0; i < catalog.names.size(); ++i) {
+            if (sameCategory(name, catalog.names[i]))
+                return catalog.names[i];
+        }
+        if (!yolo) {
+            const auto id = nextId(categories);
+            catalog.ids.append(id);
+            categories.append(QJsonObject{{"id", id}, {"name", name}});
+        }
+        catalog.names.append(name);
+        return name;
+    };
+    for (const auto &name : classes_)
+        addClass(name);
+    auto annotations = boxes;
+    for (auto &box : annotations) {
+        if (!box.approved || box.label.isEmpty()) {
+            *error = QStringLiteral("保存前请确认所有标注及其类别。");
+            return false;
+        }
+        if (classes_.isEmpty())
+            box.label = addClass(box.label);
+        else {
+            for (const auto &name : catalog.names) {
+                if (sameCategory(name, box.label))
+                    box.label = name;
+            }
+        }
+    }
+
+    QString base = names_.value(source);
+    const auto available = [&](const QString &candidate) {
+        for (auto it = names_.cbegin(); it != names_.cend(); ++it) {
+            if (it.key() != source && sameCategory(it.value(), candidate))
+                return false;
+        }
+        const auto path = dir.filePath(imageName(candidate));
+        return QFileInfo::exists(path) ? matchesImage(path, image)
+            : !yolo || !QFileInfo::exists(dir.filePath(labelName(candidate)));
+    };
+    const bool known = !base.isEmpty();
+    if (!known) {
+        base = QFileInfo(source).completeBaseName();
+        if (!available(base)) {
+            base = collisionStem(source);
+            if (!available(base)) {
+                *error = QStringLiteral("输出中已有不同的同名图片。%1").arg(base);
+                return false;
+            }
+        }
+    }
+    const auto relativeImage = imageName(base);
+    const auto imagePath = dir.filePath(relativeImage);
+    const bool newImage = !QFileInfo::exists(imagePath);
+    if (known && !newImage && !matchesImage(imagePath, image)) {
+        *error = QStringLiteral("已保存的图片内容已更改。%1").arg(relativeImage);
+        return false;
+    }
+
+    QByteArray data;
+    auto images = catalog.coco.value("images").toArray();
+    const auto oldObjects = catalog.coco.value("annotations").toArray();
+    QJsonArray objects;
+    const auto imageId = yolo ? 0 : setImage(images, relativeImage, image);
+    for (const auto object : oldObjects) {
+        if (object.toObject().value("image_id").toInteger() != imageId)
+            objects.append(object);
+    }
+    if (!makeRows(image, annotations, catalog.names, data, yolo ? nullptr : &objects, catalog.ids,
+                  imageId, nextId(oldObjects), error))
+        return false;
+    if (!yolo) {
+        catalog.coco.insert("images", images);
+        catalog.coco.insert("categories", categories);
+        catalog.coco.insert("annotations", objects);
+        data = QJsonDocument(catalog.coco).toJson();
+    }
+    if (!dir.mkpath(QStringLiteral("images")) || (yolo && !dir.mkpath(QStringLiteral("labels")))) {
+        *error = QStringLiteral("无法创建图片或标签目录。");
+        return false;
+    }
+
+    QSaveFile annotation(yolo ? dir.filePath(labelName(base)) : dataPath(dir, format_));
+    QSaveFile mapping(dataPath(dir, format_));
+    QSaveFile picture(imagePath);
+    const auto names = classFile(catalog.names);
+    const bool changeMapping = yolo && (!catalog.exists || catalog.previous != names);
+    if (!stage(annotation, data, error) || (changeMapping && !stage(mapping, names, error)))
+        return false;
+    if (newImage && (!picture.open(QIODevice::WriteOnly) || !image.save(&picture, "PNG"))) {
+        *error = QStringLiteral("无法写入图片 %1。%2").arg(relativeImage, picture.errorString());
+        return false;
+    }
+
+    // Publish the annotation last, leaving its previous version intact if any earlier write fails.
+    if (newImage && !commit(picture, error))
+        return false;
+    if (changeMapping && !commit(mapping, error)) {
+        if (newImage)
+            QFile::remove(imagePath);
+        return false;
+    }
+    if (!commit(annotation, error)) {
+        if (newImage)
+            QFile::remove(imagePath);
+        if (changeMapping && catalog.exists) {
+            QSaveFile previous(dataPath(dir, format_));
+            QString rollbackError;
+            if (!stage(previous, catalog.previous, &rollbackError) || !commit(previous, &rollbackError))
+                *error += QStringLiteral(" 还原类别清单失败。%1").arg(rollbackError);
+        } else if (changeMapping) {
+            QFile::remove(dataPath(dir, format_));
+        }
+        return false;
+    }
+    names_.insert(source, base);
+    return true;
+}

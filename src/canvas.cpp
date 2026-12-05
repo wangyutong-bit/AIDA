@@ -1,5 +1,6 @@
 #include "canvas.h"
 
+#include <QContextMenuEvent>
 #include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
@@ -12,6 +13,16 @@ namespace {
 std::array<QPointF, 4> corners(const QRectF &rect)
 {
     return {rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()};
+}
+
+QColor ink(const QColor &color)
+{
+    const auto linear = [](double value) {
+        return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+    };
+    const double light = 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF())
+        + 0.0722 * linear(color.blueF());
+    return light > 0.18 ? QColor(Qt::black) : QColor(Qt::white);
 }
 }
 
@@ -26,12 +37,24 @@ void Canvas::setImage(const QImage &image)
 {
     image_ = image;
     drag_ = Drag::None;
+    preview_ = {};
+    setDrawMode(false);
     fit();
 }
 
-void Canvas::setBoxes(const QVector<Annotation> &boxes, int selected)
+void Canvas::setBoxes(const QVector<Annotation> &boxes, const QVector<QColor> &colors,
+                      const QString &category, int selected, QColor brush)
 {
+    if (drag_ == Drag::Move || drag_ == Drag::Resize) {
+        const bool sameBox = selected == selected_ && selected >= 0 && selected < boxes.size()
+            && selected < boxes_.size() && boxes[selected].bounds == boxes_[selected].bounds;
+        if (!sameBox)
+            drag_ = Drag::None;
+    }
     boxes_ = boxes;
+    colors_ = colors;
+    category_ = category;
+    brush_ = brush;
     selected_ = selected;
     update();
 }
@@ -39,7 +62,12 @@ void Canvas::setBoxes(const QVector<Annotation> &boxes, int selected)
 void Canvas::setDrawMode(bool active)
 {
     drawMode_ = active;
+    if (!active && drag_ == Drag::Draw) {
+        drag_ = Drag::None;
+        preview_ = {};
+    }
     setCursor(active ? Qt::CrossCursor : Qt::ArrowCursor);
+    update();
 }
 
 void Canvas::fit()
@@ -76,61 +104,69 @@ QRectF Canvas::screenRect(const QRectF &rect) const
 
 int Canvas::hit(const QPointF &point) const
 {
-    if (selected_ >= 0 && boxes_[selected_].bounds.contains(point))
+    if (visible(selected_) && boxes_[selected_].bounds.contains(point))
         return selected_;
     for (int index = int(boxes_.size()) - 1; index >= 0; --index)
-        if (boxes_[index].bounds.contains(point))
+        if (visible(index) && boxes_[index].bounds.contains(point))
             return index;
     return -1;
+}
+
+bool Canvas::visible(int index) const
+{
+    return index >= 0 && index < boxes_.size() && inCategory(boxes_[index].label, category_);
 }
 
 void Canvas::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), QColor("#141d20"));
-    painter.setPen(QColor("#263136"));
-    for (int x = 16; x < width(); x += 22)
-        for (int y = 16; y < height(); y += 22)
-            painter.drawPoint(x, y);
-
+    painter.fillRect(rect(), QColor("#eef0f4"));
     if (image_.isNull()) {
-        const QPoint c = rect().center();
-        painter.setPen(QPen(QColor("#64d8bb"), 2));
-        painter.drawRect(QRect(c.x() - 26, c.y() - 57, 52, 36));
-        painter.drawLine(c.x() - 10, c.y() - 39, c.x() + 10, c.y() - 39);
-        painter.drawLine(c.x(), c.y() - 49, c.x(), c.y() - 29);
-        QFont title = font();
-        title.setPointSize(17);
-        title.setBold(true);
-        painter.setFont(title);
-        painter.setPen(QColor("#e8f1ef"));
-        painter.drawText(QRect(0, c.y() - 8, width(), 38), Qt::AlignCenter, QStringLiteral("打开一张图片"));
-        painter.setFont(font());
-        painter.setPen(QColor("#9eb2b1"));
-        painter.drawText(QRect(0, c.y() + 30, width(), 24), Qt::AlignCenter, QStringLiteral("Ctrl+O  ·  JPEG / PNG / BMP"));
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QPointF center = rect().center();
+        const QRectF frame(center.x() - 25, center.y() - 49, 50, 38);
+        painter.setPen(QPen(QColor("#747a94"), 1.5));
+        painter.drawRect(frame);
+        painter.setBrush(QColor("#eef0f4"));
+        for (const QPointF &corner : corners(frame))
+            painter.drawRect(QRectF(corner - QPointF(2.5, 2.5), QSizeF(5, 5)));
+
+        auto heading = font();
+        heading.setWeight(QFont::DemiBold);
+        painter.setFont(heading);
+        const auto textHeight = painter.fontMetrics().height();
+        painter.setPen(QColor("#202133"));
+        painter.drawText(QRectF(0, center.y() + 6, width(), textHeight), Qt::AlignCenter,
+                         QStringLiteral("打开图片开始标注"));
         return;
     }
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    painter.drawImage(screenRect(QRectF(QPointF(), QSizeF(image_.size()))), image_);
+    const auto imageRect = screenRect(QRectF(QPointF(), QSizeF(image_.size())));
+    painter.drawImage(imageRect, image_);
+    painter.setPen(QColor("#c9ceda"));
+    painter.drawRect(imageRect);
 
     for (int i = 0; i < boxes_.size(); ++i) {
+        if (!visible(i))
+            continue;
         const Annotation &box = boxes_[i];
         const bool current = i == selected_;
         const bool editing = current && (drag_ == Drag::Move || drag_ == Drag::Resize);
         const QRectF outline = screenRect(editing ? preview_ : box.bounds);
-        const QColor color(box.approved ? "#56dfb7" : "#ffd477");
+        const QColor color = colors_[i];
         QColor fill(color);
         fill.setAlpha(current ? 36 : 14);
         painter.setBrush(fill);
-        painter.setPen(QPen(color, current ? 2.5 : 1.5));
+        painter.setPen(QPen(color, current ? 2.5 : 1.8, box.approved || current ? Qt::SolidLine : Qt::DashLine));
         painter.drawRect(outline);
 
-        const QString label = QStringLiteral("%1  %2").arg(i + 1).arg(box.label);
+        const QString label = box.label.isEmpty() ? QString::number(i + 1)
+                                                   : QStringLiteral("%1  %2").arg(i + 1).arg(box.label);
         const int nameWidth = qMin(width(), painter.fontMetrics().horizontalAdvance(label) + 12);
         const QRectF tag(qBound(0.0, outline.left(), double(width() - nameWidth)),
                          qMax(0.0, outline.top() - 21), nameWidth, 21);
         painter.fillRect(tag, color);
-        painter.setPen(QColor("#152326"));
+        painter.setPen(ink(color));
         painter.drawText(tag.adjusted(6, 0, -6, 0), Qt::AlignVCenter,
                          painter.fontMetrics().elidedText(label, Qt::ElideRight, nameWidth - 12));
         if (current && !drawMode_) {
@@ -141,8 +177,10 @@ void Canvas::paintEvent(QPaintEvent *)
         }
     }
     if (drag_ == Drag::Draw) {
-        painter.setBrush(QColor(85, 220, 183, 30));
-        painter.setPen(QPen(QColor("#56dfb7"), 2, Qt::DashLine));
+        auto fill = brush_;
+        fill.setAlpha(30);
+        painter.setBrush(fill);
+        painter.setPen(QPen(brush_, 2, Qt::DashLine));
         painter.drawRect(screenRect(preview_));
     }
 }
@@ -170,7 +208,7 @@ void Canvas::mousePressEvent(QMouseEvent *event)
         return;
     }
 
-    if (selected_ >= 0) {
+    if (visible(selected_)) {
         const auto vertices = corners(boxes_[selected_].bounds);
         const auto handles = corners(screenRect(boxes_[selected_].bounds));
         for (int i = 0; i < 4; ++i) {
@@ -248,4 +286,18 @@ void Canvas::wheelEvent(QWheelEvent *event)
     pan_ += event->position() - (origin() + anchor * scale());
     event->accept();
     update();
+}
+
+void Canvas::contextMenuEvent(QContextMenuEvent *event)
+{
+    const bool keyboard = event->reason() == QContextMenuEvent::Keyboard;
+    const int index = keyboard ? selected_ : hit(imagePoint(event->pos()));
+    if (drag_ != Drag::None || !visible(index)) {
+        event->ignore();
+        return;
+    }
+    setFocus(Qt::PopupFocusReason);
+    const auto pos = keyboard ? mapToGlobal(screenRect(boxes_[index].bounds).center().toPoint()) : event->globalPos();
+    emit editRequested(index, pos);
+    event->accept();
 }
