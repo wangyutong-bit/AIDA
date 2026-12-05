@@ -8,6 +8,8 @@
 /CMakeFiles/
 /cmake_install.cmake
 /CTestTestfile.cmake
+/Testing/
+/aida-folder-results.txt
 /compile_commands.json
 /build.ninja
 /.ninja_*
@@ -21,7 +23,17 @@
 # 本机依赖、模型和工具日志
 /.deps/
 /models/
+*.onnx
+*.pt
+*.pth
+*.safetensors
+*.gguf
 *.log
+
+# 本机密钥和环境变量
+.env
+.env.*
+!.env.example
 
 # 编译与链接产物
 *.exe

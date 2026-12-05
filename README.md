@@ -97,6 +97,10 @@ Windows 使用当前用户的 DPAPI 保存 API Key，其他平台的密钥保留
 - `tests/` — Qt Test 回归测试和模拟视觉 API
 - `assets/` — AIDA 图标与界面资源
 
+## 贡献
+
+报告问题、运行测试或提交 PR，请参阅 [贡献指南](CONTRIBUTING.md)。
+
 ## 许可证
 
 AIDA 使用 [MIT 许可证](LICENSE)。
