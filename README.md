@@ -3,46 +3,49 @@
 </h1>
 
 <p align="center"><strong>Artificial Intelligence Data Annotation</strong></p>
-<p align="center">面向目标检测数据集的桌面标注工具。用中英文指令生成候选框，审核后保存为 YOLO 或 COCO。</p>
+<p align="center">A desktop annotation tool for object detection datasets. Generate candidate bounding boxes from Chinese or English prompts, review them interactively, and export to YOLO or COCO.</p>
 
 <p align="center">
-  <a href="#aida-quick-start">快速开始</a> · <a href="#aida-build">从源码构建</a> · <a href="#aida-vision-api">视觉 API</a>
+  English · <a href="README.zh-CN.md">简体中文</a>
+</p>
+<p align="center">
+  <a href="#aida-quick-start">Quick Start</a> · <a href="#aida-build">Build from Source</a> · <a href="#aida-vision-api">Vision API</a>
 </p>
 
-## 功能
+## Features
 
-- **AI 辅助标注** — 用中英文指令查找目标，或为整个文件夹指定一份英文类别清单。
-- **人工审核** — 在画布上拖动、缩放、补画候选框。右键框或列表条目可接受标注、改类别或删除。
-- **文件夹逐张标注** — 优先识别当前图，只预识别下一张。审核保存后自动前进，已保存的图可返回修改。
-- **断点续标** — 重新打开原图片目录和输出目录，恢复类别顺序、已保存的框和确认过的空图，从第一张未保存的图继续。
-- **YOLO 与 COCO** — 写入标准检测框标注，使用稳定的类别编号。再次保存更新当前图片对应的记录。
+- **AI-Assisted Annotation** — Locate targets using Chinese or English prompts, or specify a list of English class names for an entire image folder.
+- **Human-in-the-Loop Review** — Drag, resize, and draw bounding boxes directly on the canvas. Right-click a box or list entry to accept, change class, or delete.
+- **Image-by-Image Folder Workflow** — Prioritizes detecting the current image while prefetching only the next image. Advances automatically on save, and lets you revisit saved images for edits.
+- **Resume Progress** — Reopen the same source image folder and output directory to restore class order, saved bounding boxes, and confirmed empty images, resuming from the first unsaved image.
+- **YOLO & COCO Export** — Writes standard bounding box annotations with stable class IDs. Re-saving updates the records for the current image.
 
 <a name="aida-quick-start"></a>
 
-## 快速开始
+## Quick Start
 
-1. 在 **视觉 API** 中选择已有配置，或填写提供商、接口 URL、模型 ID 和 API Key。开启 AI 识别时，待识别图片会发送至配置的接口。
-2. 从 **打开** 菜单选择单张图片或图片文件夹，再选择输出目录和 YOLO 或 COCO。新建文件夹任务时，每行输入一个英文类别，例如 `person` 或 `traffic light`。
-3. 审核候选框。单图模式也可输入「框出所有人」后点击 **生成框**。识别失败可重试，等待时也可选择 **转为手工审核**。零候选框的图片仍需明确 **确认空图**。
-4. 点击 **保存** 或按 `Ctrl+S`。文件夹模式会在保存成功后进入下一张。重新打开同一任务，AIDA 会读取输出目录已有的进度。
+1. In **Vision API**, select an existing profile or configure the provider, endpoint URL, model ID, and API key. When AI detection is enabled, images under inspection are sent to the configured endpoint.
+2. From the **Open** menu, choose a single image or an image folder, then select an output directory and format (YOLO or COCO). When starting a new folder task, enter one English class name per line, such as `person` or `traffic light`.
+3. Review the candidate boxes. In single-image mode, you can also enter a prompt (e.g., `"annotate all people"` or a Chinese instruction) and click **Generate Boxes**. Failed requests can be retried, and while waiting you can choose **Switch to Manual Review**. Images with zero candidate boxes still require clicking **Confirm Empty Image**.
+4. Click **Save** or press `Ctrl+S`. Folder mode automatically advances to the next image after saving. Reopening the same task loads existing progress from the output directory.
 
-| 操作 | 快捷键或入口 |
+| Action | Shortcut or Entry |
 | --- | --- |
-| 保存当前图片 | `Ctrl+S` |
-| 上一张 / 下一张 | `←` / `→` |
-| 进入补画模式 | 在画布上按 `B`，或点击 **补画框** |
-| 取消补画 | `Esc`，或再次点击 **补画框** |
-| 编辑当前框 | 右键画布中的框，或右键标注列表条目 |
+| Save current image | `Ctrl+S` |
+| Previous / Next image | `←` / `→` |
+| Enter box drawing mode | Press `B` on the canvas, or click **Draw Box** |
+| Cancel drawing | `Esc`, or click **Draw Box** again |
+| Edit selected box | Right-click a box on the canvas or an entry in the annotation list |
 
-返回已保存的图片后，加框或删框会直接更新原标注。删掉最后一框时，确认空图后才写入。类别筛选只影响画布和列表的显示，保存时会检查整张图是否仍有待审框。
+When returning to a previously saved image, adding or deleting boxes updates the saved annotation directly. If you delete the last remaining box, you must confirm it as an empty image before the update is written. Class filtering affects only what is shown on the canvas and list; saving checks whether any pending boxes remain across the entire image.
 
 <a name="aida-build"></a>
 
-## 从源码构建
+## Build from Source
 
-Windows 构建需要 Visual Studio 的 **使用 C++ 的桌面开发** 工作负载、CMake 3.21+，以及包含 Widgets、Network 和 Concurrent 模块的 Qt 6.5+ MSVC 套件。
+Building on Windows requires Visual Studio with the **Desktop development with C++** workload, CMake 3.21+, and a Qt 6.5+ MSVC kit with the `Widgets`, `Network`, and `Concurrent` modules.
 
-在仓库根目录运行以下 PowerShell 命令，将 `$aidaQt` 改为本机的 Qt 套件目录。
+Run the following PowerShell commands from the repository root, replacing `$aidaQt` with your local Qt kit path:
 
 ```powershell
 $aidaQt = 'C:\Qt\6.8.3\msvc2022_64'
@@ -52,9 +55,9 @@ cmake --build build --config Release
 & .\build\Release\AIDA.exe
 ```
 
-### 回归测试
+### Regression Tests
 
-测试需要 Qt Test。测试使用本地模拟视觉 API，覆盖延迟回包、识别失败、逐张保存和 YOLO / COCO 续标。
+Tests require the Qt `Test` module. The test suite uses a local mock Vision API server to cover delayed responses, detection failures, image-by-image saving, and resuming YOLO / COCO tasks.
 
 ```powershell
 cmake -S . -B build "-DCMAKE_PREFIX_PATH=$aidaQt" -DAIDA_BUILD_TESTS=ON
@@ -65,44 +68,44 @@ ctest --test-dir build -C Release --output-on-failure
 
 <a name="aida-vision-api"></a>
 
-## 视觉 API
+## Vision API
 
-| 提供商 | 默认模型 | 环境变量 |
+| Provider | Default Model | Environment Variables |
 | --- | --- | --- |
-| 阿里云百炼 | `qwen3-vl-plus` | `DASHSCOPE_API_KEY`、`DASHSCOPE_WORKSPACE_ID` |
+| Alibaba Cloud Bailian (DashScope) | `qwen3-vl-plus` | `DASHSCOPE_API_KEY`, `DASHSCOPE_WORKSPACE_ID` |
 | OpenAI | `gpt-4.1-mini` | `OPENAI_API_KEY` |
 | Google Gemini | `gemini-3.6-flash` | `GEMINI_API_KEY` |
-| 自定义（OpenAI 兼容） | 在配置中填写 | 在配置中填写 API Key |
+| Custom (OpenAI-compatible) | Configured in profile | Configured in profile |
 
-所有提供商的 URL 均可编辑。自定义接口可填写根地址（例如 `https://example.com/v1`）或完整接口地址，并需支持带 Base64 数据 URL 的 `image_url` 消息。云端地址使用 HTTPS，本机回环地址也支持 HTTP。
+All provider URLs are editable. Custom endpoints accept either a base URL (e.g., `https://example.com/v1`) or a full completions endpoint URL, and must support `image_url` messages with Base64 data URLs. Cloud endpoints require HTTPS; loopback addresses also support HTTP.
 
-自定义接口可在 Chat Completions 的响应内容中返回如下 JSON。`bbox_2d` 的坐标顺序为 `[x_min, y_min, x_max, y_max]`，相对于整张图归一化到 0–1000。
+Custom endpoints can return JSON in the Chat Completions response content using the following schema, where `bbox_2d` follows `[x_min, y_min, x_max, y_max]` normalized to `0–1000` relative to the full image:
 
 ```json
 {"objects":[{"label":"person","bbox_2d":[140,90,440,780]}]}
 ```
 
-Windows 使用当前用户的 DPAPI 保存 API Key，其他平台的密钥保留在当前进程。更换提供商或 URL 时需填写新接口的密钥。
+On Windows, API keys are encrypted and stored per user via DPAPI; on other platforms, keys are kept only in memory for the current process. Changing the provider or endpoint URL requires entering the key for the new endpoint.
 
-## 输出结构
+## Output Structure
 
-| 格式 | 输出内容 | 类别编号 |
+| Format | Output Files | Class IDs |
 | --- | --- | --- |
-| YOLO | `images/`、`labels/`、`classes.txt` | 按类别清单顺序从 0 开始 |
-| COCO | `images/`、`annotations.json` | 按类别清单顺序从 1 开始 |
+| YOLO | `images/`, `labels/`, `classes.txt` | 0-based, matching class list order |
+| COCO | `images/`, `annotations.json` | 1-based, matching class list order |
 
-## 项目结构
+## Project Structure
 
-- `src/` — C++17 和 Qt Widgets 应用源码
-- `tests/` — Qt Test 回归测试和模拟视觉 API
-- `assets/` — AIDA 图标与界面资源
+- `src/` — C++17 and Qt Widgets application source code
+- `tests/` — Qt Test regression tests and mock Vision API server
+- `assets/` — AIDA icons and UI assets
 
-## 贡献
+## Contributing
 
-报告问题、运行测试或提交 PR，请参阅 [贡献指南](CONTRIBUTING.md)。
+To report issues, run tests, or submit pull requests, see the [Contributing Guide](CONTRIBUTING.md).
 
-## 许可证
+## License
 
-AIDA 使用 [MIT 许可证](LICENSE)。
+AIDA is licensed under the [MIT License](LICENSE).
 
-[阿里云百炼视觉 API 文档](https://help.aliyun.com/zh/model-studio/qwen-vl-compatible-with-openai)
+[Alibaba Cloud Bailian Vision API Documentation](https://help.aliyun.com/zh/model-studio/qwen-vl-compatible-with-openai)
