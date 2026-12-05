@@ -21,7 +21,7 @@ ctest --test-dir build -C Release --output-on-failure --no-tests=error
 ## 提交 Pull Request
 
 1. 从 `source-only` 创建工作分支，完成独立、可审核的改动。
-2. 遵循 [项目约定](AGENTS.md)，提交前运行构建和测试。修复回归时，优先用现有 Qt Test 用例覆盖复现路径。
+2. 提交前运行构建和测试。修复回归时，优先用现有 Qt Test 用例覆盖复现路径。
 3. 使用简短的英文提交说明，例如 `Fix resuming empty annotations`。向 `source-only` 提交 PR，说明改动和测试结果，并在适用时关联 Issue。界面改动可附脱敏截图。
 
 GitHub Actions 会在推送和 PR 时运行 Windows 构建与 CTest。

@@ -34,6 +34,7 @@
 .env
 .env.*
 !.env.example
+AGENTS.md
 
 # 编译与链接产物
 *.exe
