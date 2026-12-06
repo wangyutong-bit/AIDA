@@ -9,7 +9,7 @@
   English · <a href="README.zh-CN.md">简体中文</a>
 </p>
 <p align="center">
-  <a href="#aida-quick-start">Quick Start</a> · <a href="#aida-build">Build from Source</a> · <a href="#aida-ai-config">AI Configuration</a>
+  <a href="#aida-quick-start">Quick Start</a> | <a href="#aida-build">Build from Source</a> | <a href="#aida-ai-config">AI Configuration</a>
 </p>
 
 ## Features

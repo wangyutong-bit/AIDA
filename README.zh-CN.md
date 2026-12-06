@@ -9,7 +9,7 @@
   <a href="README.md">English</a> · 简体中文
 </p>
 <p align="center">
-  <a href="#aida-quick-start">快速开始</a> · <a href="#aida-build">从源码构建</a> · <a href="#aida-ai-config">AI 配置</a>
+  <a href="#aida-quick-start">快速开始</a> | <a href="#aida-build">从源码构建</a> | <a href="#aida-ai-config">AI 配置</a>
 </p>
 
 ## 功能
