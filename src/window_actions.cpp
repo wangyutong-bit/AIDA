@@ -18,6 +18,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QSignalBlocker>
 
 using Ui::notify;
@@ -53,10 +54,22 @@ void Window::closeEvent(QCloseEvent *event)
 void Window::editApi()
 {
     ApiDialog dialog(vision_, this);
-    if (dialog.exec() == QDialog::Accepted) {
-        if (folder_.active())
-            cancelJob();
-        refresh();
+    dialog.exec();
+}
+
+void Window::applyProfile()
+{
+    const bool restart = busy_;
+    cancelJob();
+    if (restart)
+        singleState_ = Folder::State::Idle;
+    refresh();
+    if (folder_.active()) {
+        queueFolder();
+    } else if (restart && vision_.configured()) {
+        sendSingle(visionAction_, sentInstruction_, requestedCategory_);
+    } else if (!askingForConfig_ && singleState_ == Folder::State::Idle) {
+        run(VisionAction::AutomaticBoxes);
     }
 }
 
@@ -71,16 +84,23 @@ void Window::run(VisionAction action)
     }
     if (busy_ || image_.isNull() || (action == VisionAction::TargetBoxes && instruction.isEmpty()))
         return;
-    if (!vision_.configured() && action != VisionAction::AutomaticBoxes)
+    if (!vision_.configured() && action != VisionAction::AutomaticBoxes) {
+        const QScopedValueRollback asking(askingForConfig_, true);
         editApi();
-    if (!vision_.configured())
-        return;
+    }
+    if (vision_.configured() && !busy_)
+        sendSingle(action, instruction, category);
+}
+
+void Window::sendSingle(VisionAction action, const QString &instruction, const QString &category)
+{
     visionErrorButton_->hide();
     visionError_.clear();
     visionDetails_.clear();
     busy_ = true;
     singleState_ = Folder::State::Running;
     visionAction_ = action;
+    sentInstruction_ = instruction;
     requestedCategory_ = category;
     refresh();
     switch (action) {
@@ -127,7 +147,7 @@ void Window::syncRun()
     QString status;
     switch (state) {
     case Folder::State::Idle:
-        status = vision_.configured() ? QStringLiteral("识别中") : QStringLiteral("等待配置视觉 API");
+        status = vision_.configured() ? QStringLiteral("识别中") : QStringLiteral("等待 AI 配置");
         break;
     case Folder::State::Running: status = QStringLiteral("识别中"); break;
     case Folder::State::Ready: status = QStringLiteral("识别完成"); break;
@@ -142,13 +162,11 @@ void Window::syncRun()
     visionStatus_->setVisible(open);
     manual_->setVisible(open && waiting() && !image_.isNull());
     const bool retry = state == Folder::State::Failed;
-    const bool configure = open && !vision_.configured();
     const bool target = !prompt_->text().trimmed().isEmpty() || !doc().category().isEmpty();
     const bool generate = !folder_.active() && !image_.isNull() && target && !busy_;
-    generate_->setText(configure ? QStringLiteral("配置视觉 API")
-                                : retry ? QStringLiteral("重试识别") : QStringLiteral("生成框"));
-    generate_->setVisible(!folder_.active() || retry || configure);
-    generate_->setEnabled(configure || retry || generate);
+    generate_->setText(retry ? QStringLiteral("重试识别") : QStringLiteral("生成框"));
+    generate_->setVisible(!folder_.active() || retry);
+    generate_->setEnabled((retry && vision_.configured()) || generate);
 }
 
 void Window::refresh()
@@ -194,7 +212,6 @@ void Window::refresh()
     canvas_->setBoxes(boxes, colors, category, selected, palette_.color(category));
     const auto review = doc().review();
     count_->setText(review.pending ? QStringLiteral("%1 待审").arg(review.pending) : QString::number(review.total));
-    settingsButton_->setEnabled(!busy_);
     const bool loaded = !image_.isNull();
     draw_->setEnabled(loaded);
     scan_->setEnabled(loaded && !busy_);

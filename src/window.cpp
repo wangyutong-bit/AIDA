@@ -12,13 +12,15 @@
 #include <QMenu>
 #include <QShortcut>
 #include <QSplitter>
+#include <QTimer>
 #include <QVBoxLayout>
 
 using Ui::button;
 using Ui::notify;
 using Ui::text;
 
-Window::Window()
+Window::Window(const QString &configPath)
+    : vision_(nullptr, configPath)
 {
     setWindowTitle(QStringLiteral("AIDA"));
     resize(1160, 760);
@@ -34,10 +36,10 @@ Window::Window()
     auto *header = new QWidget;
     header->setObjectName(QStringLiteral("header"));
     auto *toolbar = new QHBoxLayout(header);
-    toolbar->setContentsMargins(16, 9, 16, 9);
+    toolbar->setContentsMargins(12, 9, 16, 9);
     toolbar->setSpacing(7);
     toolbar->addWidget(Ui::wordmark());
-    toolbar->addSpacing(9);
+    toolbar->addSpacing(13);
     auto *open = new MenuButton(QStringLiteral("打开"));
     open->setObjectName(QStringLiteral("openTask"));
     toolbar->addWidget(open);
@@ -58,7 +60,7 @@ Window::Window()
     fileInfo_ = text({}, "filename");
     fileInfo_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     toolbar->addWidget(fileInfo_, 1);
-    settingsButton_ = button(QStringLiteral("视觉 API"), toolbar, "visionSettings");
+    auto *settings = button(QStringLiteral("AI 配置"), toolbar, "visionSettings");
     layout->addWidget(header);
 
     auto *splitter = new QSplitter;
@@ -141,27 +143,17 @@ Window::Window()
     connect(draw_, &QPushButton::toggled, canvas_, &Canvas::setDrawMode);
     connect(new QShortcut(QKeySequence(Qt::Key_B), canvas_, nullptr, nullptr, Qt::WidgetShortcut),
             &QShortcut::activated, draw_, &QPushButton::click);
-    connect(settingsButton_, &QPushButton::clicked, this, [this] {
-        const bool hadApi = vision_.configured();
-        editApi();
-        if (folder_.active())
-            queueFolder();
-        else if (!hadApi && singleState_ == Folder::State::Idle)
-            run(VisionAction::AutomaticBoxes);
-    });
+    connect(settings, &QPushButton::clicked, this, &Window::editApi);
+    connect(&vision_, &VisionClient::profileChanged, this, &Window::applyProfile);
     connect(scan_, &QPushButton::clicked, this, [this] { run(VisionAction::Categories); });
     connect(visionErrorButton_, &QPushButton::clicked, this, [this] {
-        notify(this, QMessageBox::Warning, QStringLiteral("视觉 API"), visionError_, visionDetails_);
+        notify(this, QMessageBox::Warning, QStringLiteral("AI 识别"), visionError_, visionDetails_);
     });
     connect(generate_, &QPushButton::clicked, this, [this] {
         if (folder_.active()) {
             retryImage();
         } else if (singleState_ == Folder::State::Failed) {
             run(visionAction_);
-        } else if (!vision_.configured()) {
-            editApi();
-            if (singleState_ == Folder::State::Idle)
-                run(VisionAction::AutomaticBoxes);
         } else {
             run(VisionAction::TargetBoxes);
         }
@@ -274,4 +266,10 @@ Window::Window()
     connect(save_, &QPushButton::clicked, this, &Window::saveCurrent);
     qApp->installEventFilter(this);
     refresh();
+    if (!vision_.configError().isEmpty()) {
+        QTimer::singleShot(0, this, [this] {
+            if (!vision_.configError().isEmpty())
+                notify(this, QMessageBox::Warning, QStringLiteral("AI 配置"), vision_.configError());
+        });
+    }
 }

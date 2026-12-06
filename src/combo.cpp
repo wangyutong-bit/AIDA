@@ -9,6 +9,8 @@
 #include <QRegion>
 #include <QScreen>
 #include <QShowEvent>
+#include <QStyleOptionButton>
+#include <QStylePainter>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
@@ -25,16 +27,17 @@ void clipCorners(QWidget *popup)
     popup->setMask(QRegion(edge.toFillPolygon().toPolygon()));
 }
 
-void chevron(QWidget *widget)
+constexpr int chevronWidth = 8;
+
+void drawChevron(QPainter &painter, QPointF center, bool enabled)
 {
-    QPainter painter(widget);
     painter.setRenderHint(QPainter::Antialiasing);
-    const QPointF mid(widget->width() - 14, widget->height() / 2.0 + 1);
+    constexpr qreal halfWidth = chevronWidth / 2.0;
     QPainterPath arrow;
-    arrow.moveTo(mid + QPointF(-4, -2));
-    arrow.lineTo(mid + QPointF(0, 2));
-    arrow.lineTo(mid + QPointF(4, -2));
-    painter.setPen(QPen(widget->isEnabled() ? QColor("#76549c") : QColor("#9a91a4"),
+    arrow.moveTo(center + QPointF(-halfWidth, -2));
+    arrow.lineTo(center + QPointF(0, 2));
+    arrow.lineTo(center + QPointF(halfWidth, -2));
+    painter.setPen(QPen(enabled ? QColor("#76549c") : QColor("#9a91a4"),
                         1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.drawPath(arrow);
 }
@@ -196,7 +199,8 @@ bool Combo::eventFilter(QObject *object, QEvent *event)
 void Combo::paintEvent(QPaintEvent *event)
 {
     QComboBox::paintEvent(event);
-    chevron(this);
+    QPainter painter(this);
+    drawChevron(painter, QPointF(width() - 14, height() / 2.0 + 1), isEnabled());
 }
 
 MenuButton::MenuButton(const QString &text, QWidget *parent) : QPushButton(text, parent)
@@ -205,8 +209,22 @@ MenuButton::MenuButton(const QString &text, QWidget *parent) : QPushButton(text,
     setMenu(new DropMenu(this));
 }
 
-void MenuButton::paintEvent(QPaintEvent *event)
+void MenuButton::paintEvent(QPaintEvent *)
 {
-    QPushButton::paintEvent(event);
-    chevron(this);
+    QStyleOptionButton option;
+    initStyleOption(&option);
+    const QString caption = option.text;
+    option.text.clear();
+    option.features.setFlag(QStyleOptionButton::HasMenu, false);
+
+    QStylePainter painter(this);
+    painter.drawControl(QStyle::CE_PushButton, option);
+
+    constexpr int gap = 6;
+    const int textWidth = option.fontMetrics.horizontalAdvance(caption);
+    const int left = (width() - textWidth - gap - chevronWidth) / 2;
+    painter.drawItemText(QRect(left, 0, textWidth, height()), Qt::AlignCenter, option.palette,
+                         isEnabled(), caption, QPalette::ButtonText);
+    drawChevron(painter, QPointF(left + textWidth + gap + chevronWidth / 2.0, height() / 2.0 + 1),
+                isEnabled());
 }

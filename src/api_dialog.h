@@ -4,30 +4,21 @@
 
 #include <QDialog>
 
-class Combo;
-class QFormLayout;
-class QLineEdit;
-class QPushButton;
+class QLabel;
+class QScrollArea;
 
 class ApiDialog : public QDialog {
 public:
     ApiDialog(VisionClient &vision, QWidget *parent);
 
 private:
-    VisionProvider provider() const;
-    void load();
-    void clearApi();
-    void check();
-    void save();
+    QWidget *row(const VisionProfile &profile);
+    void rebuild();
+    void edit(const VisionProfile &profile = {});
+    void remove(const VisionProfile &profile);
+    void finish(const QString &error);
 
     VisionClient &vision_;
-    const QVector<VisionProfile> profiles_;
-    Combo *saved_;
-    Combo *provider_;
-    QLineEdit *name_;
-    QLineEdit *address_;
-    QLineEdit *model_;
-    QLineEdit *key_;
-    QPushButton *save_;
-    QFormLayout *form_;
+    QScrollArea *scroll_;
+    QLabel *error_;
 };

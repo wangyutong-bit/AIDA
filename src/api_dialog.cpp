@@ -1,117 +1,119 @@
 #include "api_dialog.h"
 
+#include "api_editor.h"
 #include "combo.h"
 #include "ui.h"
 
-#include <QDialogButtonBox>
-#include <QFormLayout>
-#include <QLineEdit>
-#include <QSignalBlocker>
+#include <QFrame>
+#include <QLabel>
+#include <QScrollArea>
+#include <QVBoxLayout>
 
 ApiDialog::ApiDialog(VisionClient &vision, QWidget *parent)
-    : QDialog(parent), vision_(vision), profiles_(VisionClient::profiles())
+    : QDialog(parent), vision_(vision)
 {
-    setWindowTitle(QStringLiteral("视觉 API"));
-    setMinimumWidth(460);
-    form_ = new QFormLayout(this);
-    form_->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    setWindowTitle(QStringLiteral("AI 配置"));
+    setObjectName(QStringLiteral("aiConfigList"));
+    setMinimumSize(470, 300);
+    resize(580, 360);
 
-    saved_ = new Combo(this);
-    saved_->setObjectName(QStringLiteral("visionProfile"));
-    saved_->setAccessibleName(QStringLiteral("配置"));
-    saved_->addItem(QStringLiteral("新建配置"), QString{});
-    for (const auto &profile : profiles_)
-        saved_->addItem(profile.name, profile.id);
-    form_->addRow(QStringLiteral("配置"), saved_);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(18, 16, 18, 16);
+    auto *top = new QHBoxLayout;
+    top->addStretch();
+    auto *add = Ui::button(QStringLiteral("＋ 新建"), top, "aiProfileNew");
+    layout->addLayout(top);
+    connect(add, &QPushButton::clicked, this, [this] { edit(); });
 
-    name_ = new QLineEdit(this);
-    name_->setObjectName(QStringLiteral("visionProfileName"));
-    name_->setMaxLength(80);
-    form_->addRow(QStringLiteral("配置名"), name_);
-
-    provider_ = new Combo(this);
-    provider_->setObjectName(QStringLiteral("visionProvider"));
-    provider_->setAccessibleName(QStringLiteral("提供商"));
-    for (const auto item : {VisionProvider::DashScope, VisionProvider::OpenAI,
-                            VisionProvider::Gemini, VisionProvider::Compatible})
-        provider_->addItem(providerName(item), static_cast<int>(item));
-    form_->addRow(QStringLiteral("提供商"), provider_);
-
-    address_ = new QLineEdit(this);
-    address_->setObjectName(QStringLiteral("visionAddress"));
-    form_->addRow(QStringLiteral("URL"), address_);
-    model_ = new QLineEdit(this);
-    model_->setObjectName(QStringLiteral("visionModel"));
-    form_->addRow(QStringLiteral("模型 ID"), model_);
-    key_ = new QLineEdit(this);
-    key_->setObjectName(QStringLiteral("visionKey"));
-    key_->setEchoMode(QLineEdit::Password);
-    key_->setMaxLength(4096);
-    form_->addRow(QStringLiteral("API Key"), key_);
-
-    saved_->setCurrentIndex(qMax(0, saved_->findData(vision_.activeProfileId())));
-    auto *actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    save_ = actions->button(QDialogButtonBox::Ok);
-    save_->setText(QStringLiteral("保存并使用"));
-    actions->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
-    form_->addRow(actions);
-    connect(saved_, &QComboBox::currentIndexChanged, this, &ApiDialog::load);
-    connect(provider_, &QComboBox::currentIndexChanged, this, &ApiDialog::clearApi);
-    connect(address_, &QLineEdit::textChanged, this, &ApiDialog::check);
-    connect(model_, &QLineEdit::textChanged, this, &ApiDialog::check);
-    connect(actions, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(actions, &QDialogButtonBox::accepted, this, &ApiDialog::save);
-    load();
+    scroll_ = new QScrollArea(this);
+    scroll_->setObjectName(QStringLiteral("aiConfigScroll"));
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setWidgetResizable(true);
+    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    layout->addWidget(scroll_, 1);
+    error_ = Ui::text(vision_.configError(), "aiConfigError");
+    error_->setWordWrap(true);
+    error_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(error_);
+    error_->setVisible(!error_->text().isEmpty());
+    rebuild();
 }
 
-VisionProvider ApiDialog::provider() const
+QWidget *ApiDialog::row(const VisionProfile &profile)
 {
-    return static_cast<VisionProvider>(provider_->currentData().toInt());
-}
-
-void ApiDialog::load()
-{
-    const int index = saved_->currentIndex();
-    const QSignalBlocker blocker(provider_);
-    if (index > 0) {
-        const auto &profile = profiles_.at(index - 1);
-        provider_->setCurrentIndex(provider_->findData(static_cast<int>(profile.config.provider)));
-        name_->setText(profile.name);
-        address_->setText(profile.config.address);
-        model_->setText(profile.config.model);
-        key_->clear();
-    } else {
-        provider_->setCurrentIndex(-1);
-        name_->clear();
-        clearApi();
+    auto *frame = new QFrame;
+    frame->setObjectName(QStringLiteral("aiProfileRow"));
+    frame->setProperty("profileId", profile.id);
+    auto *layout = new QHBoxLayout(frame);
+    layout->setContentsMargins(12, 10, 10, 10);
+    auto *labels = new QVBoxLayout;
+    labels->setSpacing(3);
+    auto *name = Ui::text(profile.name, "aiProfileName");
+    auto *model = Ui::text(QStringLiteral("%1  ·  %2").arg(providerName(profile.config.provider),
+                                                         profile.config.model), "aiProfileModel");
+    for (auto *label : {name, model}) {
+        label->setToolTip(label->text());
+        label->setWordWrap(true);
+        labels->addWidget(label);
     }
-    check();
-    adjustSize();
+    layout->addLayout(labels, 1);
+    if (profile.id == vision_.activeProfileId()) {
+        layout->addWidget(Ui::text(QStringLiteral("使用中"), "aiProfileActive"));
+    } else {
+        auto *enable = Ui::button(QStringLiteral("启用"), layout, "aiProfileEnable");
+        connect(enable, &QPushButton::clicked, this, [this, id = profile.id] {
+            finish(vision_.activateProfile(id));
+        });
+    }
+    auto *more = Ui::button(QStringLiteral("…"), layout, "aiProfileMore");
+    more->setAccessibleName(QStringLiteral("管理 %1").arg(profile.name));
+    auto *menu = new DropMenu(more);
+    menu->addAction(QStringLiteral("编辑"), this, [this, profile] { edit(profile); });
+    menu->addAction(QStringLiteral("删除"), this, [this, profile] { remove(profile); });
+    connect(more, &QPushButton::clicked, menu, [more, menu] {
+        menu->popup(more->mapToGlobal(QPoint(0, more->height() + 4)));
+    });
+    return frame;
 }
 
-void ApiDialog::clearApi()
+void ApiDialog::rebuild()
 {
-    address_->clear();
-    model_->clear();
-    key_->clear();
-    check();
-    adjustSize();
+    if (auto *old = scroll_->takeWidget()) {
+        old->hide();
+        old->deleteLater();
+    }
+    auto *content = new QWidget;
+    content->setObjectName(QStringLiteral("aiConfigRows"));
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(0, 0, 2, 0);
+    layout->setSpacing(8);
+    const auto profiles = vision_.profiles();
+    for (const auto &profile : profiles)
+        layout->addWidget(row(profile));
+    layout->addStretch();
+    scroll_->setWidget(content);
 }
 
-void ApiDialog::check()
+void ApiDialog::edit(const VisionProfile &profile)
 {
-    const bool chosen = provider_->currentIndex() >= 0;
-    for (auto *field : {name_, address_, model_, key_})
-        form_->setRowVisible(field, chosen);
-    save_->setEnabled(chosen && !address_->text().trimmed().isEmpty() && !model_->text().trimmed().isEmpty());
+    ApiEditor editor(vision_, profile, this);
+    if (editor.exec() == QDialog::Accepted)
+        finish({});
 }
 
-void ApiDialog::save()
+void ApiDialog::remove(const VisionProfile &profile)
 {
-    const auto error = vision_.saveProfile({saved_->currentData().toString(), name_->text(),
-                                         {provider(), address_->text(), model_->text()}}, key_->text());
+    const auto answer = QMessageBox::question(this, QStringLiteral("删除配置"),
+        QStringLiteral("删除「%1」？").arg(profile.name), QMessageBox::Yes | QMessageBox::Cancel,
+        QMessageBox::Cancel);
+    if (answer == QMessageBox::Yes)
+        finish(vision_.removeProfile(profile.id));
+}
+
+void ApiDialog::finish(const QString &error)
+{
+    error_->setText(error);
+    error_->setVisible(!error.isEmpty());
     if (error.isEmpty())
-        accept();
-    else
-        Ui::notify(this, QMessageBox::Warning, QStringLiteral("视觉 API"), error);
+        rebuild();
 }

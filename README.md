@@ -9,7 +9,7 @@
   English · <a href="README.zh-CN.md">简体中文</a>
 </p>
 <p align="center">
-  <a href="#aida-quick-start">Quick Start</a> · <a href="#aida-build">Build from Source</a> · <a href="#aida-vision-api">Vision API</a>
+  <a href="#aida-quick-start">Quick Start</a> · <a href="#aida-build">Build from Source</a> · <a href="#aida-ai-config">AI Configuration</a>
 </p>
 
 ## Features
@@ -24,7 +24,7 @@
 
 ## Quick Start
 
-1. In **Vision API**, select an existing profile or configure the provider, endpoint URL, model ID, and API key. When AI detection is enabled, images under inspection are sent to the configured endpoint.
+1. Open **AI 配置** (AI Configuration). Use **＋ 新建** to save a profile, then click **启用** to make it active. Detection sends images to the active profile's endpoint.
 2. From the **Open** menu, choose a single image or an image folder, then select an output directory and format (YOLO or COCO). When starting a new folder task, enter one English class name per line, such as `person` or `traffic light`.
 3. Review the candidate boxes. In single-image mode, you can also enter a prompt (e.g., `"annotate all people"` or a Chinese instruction) and click **Generate Boxes**. Failed requests can be retried, and while waiting you can choose **Switch to Manual Review**. Images with zero candidate boxes still require clicking **Confirm Empty Image**.
 4. Click **Save** or press `Ctrl+S`. Folder mode automatically advances to the next image after saving. Reopening the same task loads existing progress from the output directory.
@@ -57,7 +57,7 @@ cmake --build build --config Release
 
 ### Regression Tests
 
-Tests require the Qt `Test` module. The test suite uses a local mock Vision API server to cover delayed responses, detection failures, image-by-image saving, and resuming YOLO / COCO tasks.
+Tests require the Qt `Test` module. Local mock servers cover profile switching and migration, delayed responses, detection failures, image-by-image saving, and resuming YOLO / COCO tasks.
 
 ```powershell
 cmake -S . -B build "-DCMAKE_PREFIX_PATH=$aidaQt" -DAIDA_BUILD_TESTS=ON
@@ -66,9 +66,9 @@ $env:PATH = "$aidaQt\bin;$env:PATH"
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-<a name="aida-vision-api"></a>
+<a name="aida-ai-config"></a>
 
-## Vision API
+## AI Configuration
 
 | Provider | Default Model | Environment Variables |
 | --- | --- | --- |
@@ -85,7 +85,9 @@ Custom endpoints can return JSON in the Chat Completions response content using 
 {"objects":[{"label":"person","bbox_2d":[140,90,440,780]}]}
 ```
 
-On Windows, API keys are encrypted and stored per user via DPAPI; on other platforms, keys are kept only in memory for the current process. Changing the provider or endpoint URL requires entering the key for the new endpoint.
+AIDA saves profiles and the active selection in the UTF-8 file `aida-config.json` beside `AIDA.exe`. Edit ordinary fields such as `name`, `url` or `modelId` in a text editor and restart AIDA to reload them. If the file is absent at startup, AIDA imports the previous local profiles and selection.
+
+On Windows, DPAPI encrypts API keys for the current user. Use **编辑** to change a key. Leaving the field blank keeps the existing key when the provider and URL match. After changing either field, enter a key for the new endpoint. On other platforms, keys are held in memory for the current process.
 
 ## Output Structure
 

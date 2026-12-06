@@ -15,6 +15,19 @@ QString Ui::style()
         QLabel { background: transparent; }
         QLabel#section { font-weight: 700; }
         QLabel#filename, QLabel#annotationCount { color: #595e72; }
+        QFrame#aiProfileRow { background: #ffffff; border: 1px solid #dce0e9; border-radius: 9px; }
+        QLabel#aiProfileName { font-weight: 700; }
+        QLabel#aiProfileModel { color: #595e72; }
+        QLabel#aiProfileActive {
+            background: #f2ecfc; color: #4b3086; border-radius: 7px; padding: 5px 8px; font-weight: 600;
+        }
+        QLabel#aiConfigError { color: #a22843; }
+        QScrollArea#aiConfigScroll QScrollBar:vertical { width: 9px; background: #f0f1f5; border: none; }
+        QScrollArea#aiConfigScroll QScrollBar::handle:vertical { background: #8a88a1; border-radius: 4px; }
+        QScrollArea#aiConfigScroll QScrollBar::add-line:vertical,
+        QScrollArea#aiConfigScroll QScrollBar::sub-line:vertical { height: 0; }
+        QScrollArea#aiConfigScroll QScrollBar::add-page:vertical,
+        QScrollArea#aiConfigScroll QScrollBar::sub-page:vertical { background: none; }
         QPushButton, QLineEdit, QComboBox {
             min-height: 18px; border: 1px solid #dce0e9; border-radius: 7px;
             background: #ffffff; padding: 7px 10px;
@@ -54,7 +67,7 @@ QString Ui::style()
         QAbstractItemView#choices QScrollBar::handle:vertical { min-height: 22px; border-radius: 4px; background: #858a9e; }
         QAbstractItemView#choices QScrollBar::add-line:vertical, QAbstractItemView#choices QScrollBar::sub-line:vertical { height: 0; }
         QAbstractItemView#choices QScrollBar::add-page:vertical, QAbstractItemView#choices QScrollBar::sub-page:vertical { background: #ffffff; }
-        QPushButton[menuButton="true"] { padding-right: 28px; }
+        QPushButton[menuButton="true"] { padding-left: 19px; padding-right: 19px; }
         QPushButton[menuButton="true"]::menu-indicator { image: none; width: 0; }
         QListWidget#annotations { padding: 0; outline: 0; background: transparent; border: none; }
         QListWidget#annotations::item { padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; }

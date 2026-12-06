@@ -13,6 +13,9 @@ public:
         int image = 0;
         QString prompt;
         QPointer<QTcpSocket> socket;
+        QByteArray path;
+        QByteArray authorization;
+        QString model;
     };
 
     MockVision();

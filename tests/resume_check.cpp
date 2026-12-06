@@ -40,7 +40,7 @@ void FolderCheck::resume()
     QVERIFY(setup(server));
 
     {
-        Window window;
+        Window window(configPath_);
         window.show();
         QVERIFY(openTask(window, true, photos, output.path(), format, classes.join(u'\n')));
         auto *approve = window.findChild<QPushButton *>("approveAll");
@@ -66,7 +66,7 @@ void FolderCheck::resume()
     const auto second = records(output, format, "2");
     QVERIFY(yolo ? first.startsWith("0 ") : first.contains("\"category_id\":1"));
     {
-        Window window;
+        Window window(configPath_);
         window.show();
         QVERIFY(openTask(window, true, photos, output.path(), {}));
         QCOMPARE(text(window, "filename"), QStringLiteral("10.png"));
@@ -167,7 +167,7 @@ void FolderCheck::resume()
         QVERIFY2(finish.save(source, readImage(source), {}, &error), qPrintable(error));
     }
     const auto before = server.images();
-    Window complete;
+    Window complete(configPath_);
     complete.show();
     QVERIFY(openTask(complete, true, photos, output.path(), {}));
     QCOMPARE(text(complete, "filename"), QStringLiteral("21.png"));
@@ -210,7 +210,7 @@ void FolderCheck::resumeCollision()
 
 void FolderCheck::scrollBar()
 {
-    Window window;
+    Window window(settings_.filePath("scroll-config.json"));
     window.show();
     auto *list = window.findChild<QListWidget *>("annotations");
     for (int i = 1; i <= 93; ++i)

@@ -19,8 +19,13 @@ private slots:
     void resume();
     void resumeCollision();
     void scrollBar();
+    void aiConfig();
+    void aiConfigMigration();
+    void aiConfigErrors();
+    void aiConfigPrefetch();
 
 private:
     bool setup(MockVision &server);
     QTemporaryDir settings_;
+    QString configPath_;
 };

@@ -8,6 +8,8 @@ set(AIDA_SOURCES
     src/annotation.h
     src/api_dialog.cpp
     src/api_dialog.h
+    src/api_editor.cpp
+    src/api_editor.h
     src/canvas.cpp
     src/canvas.h
     src/combo.cpp
@@ -33,6 +35,9 @@ set(AIDA_SOURCES
     src/ui.h
     src/vision.cpp
     src/vision.h
+    src/vision_client_profiles.cpp
+    src/vision_legacy.cpp
+    src/vision_legacy.h
     src/vision_profiles.cpp
     src/vision_profiles.h
     src/window.cpp
@@ -66,7 +71,7 @@ if(AIDA_BUILD_TESTS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
     qt_add_executable(aida_folder_check
         tests/folder_check.cpp tests/folder_check.h tests/resume_check.cpp
-        tests/mock_vision.cpp tests/window_driver.cpp ${AIDA_SOURCES})
+        tests/config_check.cpp tests/mock_vision.cpp tests/window_driver.cpp ${AIDA_SOURCES})
     target_compile_features(aida_folder_check PRIVATE cxx_std_17)
     target_link_libraries(aida_folder_check PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Test)
     if(WIN32)

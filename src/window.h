@@ -23,7 +23,7 @@ class Window : public QMainWindow {
     Q_OBJECT
 
 public:
-    Window();
+    explicit Window(const QString &configPath = {});
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -42,7 +42,9 @@ private:
     void retryImage();
     void manual();
     void editApi();
+    void applyProfile();
     void run(VisionAction action);
+    void sendSingle(VisionAction action, const QString &instruction, const QString &category);
     void select(int index);
     void refresh();
     void syncChoices();
@@ -71,11 +73,13 @@ private:
     QString imagePath_;
     quint64 imageSerial_ = 0;
     bool busy_ = false;
+    bool askingForConfig_ = false;
     Folder::State singleState_ = Folder::State::Idle;
     VisionAction visionAction_ = VisionAction::TargetBoxes;
     QString visionError_;
     QString visionDetails_;
     QString requestedCategory_;
+    QString sentInstruction_;
     Canvas *canvas_;
     QLabel *fileInfo_;
     QLabel *progress_;
@@ -86,7 +90,6 @@ private:
     QLineEdit *prompt_;
     QComboBox *suggestions_;
     QListWidget *list_;
-    QPushButton *settingsButton_;
     QPushButton *previous_;
     QPushButton *next_;
     QPushButton *draw_;

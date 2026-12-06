@@ -1,270 +1,252 @@
 #include "vision_profiles.h"
 
 #include "protocol.h"
+#include "vision_legacy.h"
 
-#include <QRegularExpression>
-#include <QSettings>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLockFile>
+#include <QSaveFile>
+#include <QSet>
 #include <QUuid>
-#include <QVariantMap>
-
-#include <algorithm>
-
-#ifdef Q_OS_WIN
-#include <qt_windows.h>
-#include <dpapi.h>
-#endif
 
 namespace {
-QString profilePath(const QString &id)
-{
-    return QStringLiteral("vision/profiles/") + id;
+const QStringList providers{QStringLiteral("dashscope"), QStringLiteral("openai"),
+                            QStringLiteral("gemini"), QStringLiteral("compatible")};
 }
 
-#ifdef Q_OS_WIN
-QByteArray protectKey(const VisionProfile &profile, const QByteArray &bytes, bool encrypt)
+QString VisionProfiles::defaultPath()
 {
-    if (bytes.isEmpty())
-        return {};
-    const QByteArray binding = QByteArray::number(static_cast<int>(profile.config.provider)) + '\n'
-        + profile.id.toUtf8() + '\n' + profile.config.address.toUtf8();
-    DATA_BLOB input{static_cast<DWORD>(bytes.size()), reinterpret_cast<BYTE *>(const_cast<char *>(bytes.constData()))};
-    DATA_BLOB entropy{static_cast<DWORD>(binding.size()), reinterpret_cast<BYTE *>(const_cast<char *>(binding.constData()))};
-    DATA_BLOB output{};
-    const bool ok = encrypt
-        ? CryptProtectData(&input, L"AIDA API Key", &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output)
-        : CryptUnprotectData(&input, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output);
-    if (!ok)
-        return {};
-    const QByteArray result(reinterpret_cast<const char *>(output.pbData), output.cbData);
-    SecureZeroMemory(output.pbData, output.cbData);
-    LocalFree(output.pbData);
-    return result;
-}
-#endif
+    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("aida-config.json"));
 }
 
-VisionProfile VisionProfiles::read(const QString &id)
+VisionProfiles::VisionProfiles(const QString &path)
+    : path_(path.isEmpty() ? defaultPath() : QFileInfo(path).absoluteFilePath())
 {
-    if (id.isEmpty())
-        return {{}, {}, {VisionProvider::DashScope, {}, {}}};
-    const auto data = QSettings().value(profilePath(id)).toMap();
-    const int provider = data.value(QStringLiteral("provider"), -1).toInt();
-    if (provider < 0 || provider > static_cast<int>(VisionProvider::Compatible))
-        return {{}, {}, {VisionProvider::DashScope, {}, {}}};
-    return {id, data.value(QStringLiteral("name")).toString(),
-            {static_cast<VisionProvider>(provider), data.value(QStringLiteral("address")).toString(),
-             data.value(QStringLiteral("model")).toString()}};
-}
-
-QVector<VisionProfile> VisionClient::profiles()
-{
-    QSettings settings;
-    settings.beginGroup(QStringLiteral("vision/profiles"));
-    QVector<VisionProfile> result;
-    for (const QString &id : settings.childKeys()) {
-        const auto profile = VisionProfiles::read(id);
-        if (!profile.id.isEmpty())
-            result.append(profile);
+    const QFileInfo info(path_);
+    existing_ = info.exists() || info.isSymLink();
+    if (!existing_) {
+        profiles_ = legacyProfiles(active_);
+        error_ = write(profiles_, active_);
+        return;
     }
-    std::sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
-        return a.name.localeAwareCompare(b.name) < 0;
-    });
-    return result;
+
+    QFile file(path_);
+    const bool opened = file.open(QIODevice::ReadOnly);
+    if (opened)
+        disk_ = file.readAll();
+    if (!opened || file.error() != QFileDevice::NoError) {
+        error_ = fileError(file.errorString());
+        readable_ = false;
+        return;
+    }
+    readable_ = read(disk_);
 }
 
-QByteArray VisionProfiles::readKey(const VisionProfile &profile)
+bool VisionProfiles::read(const QByteArray &data)
 {
-#ifdef Q_OS_WIN
-    const auto stored = QSettings().value(profilePath(profile.id)).toMap();
-    return protectKey(profile, stored.value(QStringLiteral("key")).toByteArray(), false);
-#else
-    Q_UNUSED(profile);
-    return {};
-#endif
-}
-
-bool VisionProfiles::write(const VisionProfile &profile, const QByteArray &key)
-{
-    QVariantMap entry{{QStringLiteral("name"), profile.name},
-                      {QStringLiteral("provider"), static_cast<int>(profile.config.provider)},
-                      {QStringLiteral("address"), profile.config.address},
-                      {QStringLiteral("model"), profile.config.model}};
-#ifdef Q_OS_WIN
-    const QByteArray encrypted = protectKey(profile, key, true);
-    if (encrypted.isEmpty())
+    QJsonParseError parse;
+    const auto doc = QJsonDocument::fromJson(data, &parse);
+    const auto root = doc.object();
+    const auto array = root.value(QStringLiteral("profiles"));
+    const auto active = root.value(QStringLiteral("activeProfileId"));
+    if (parse.error != QJsonParseError::NoError) {
+        error_ = fileError(QStringLiteral("JSON 无法读取（字节 %1）：%2").arg(parse.offset).arg(parse.errorString()));
         return false;
-    entry.insert(QStringLiteral("key"), encrypted);
-#else
-    Q_UNUSED(key);
-#endif
-    QSettings settings;
-    settings.setValue(profilePath(profile.id), entry);
-    settings.setValue(QStringLiteral("vision/activeProfile"), profile.id);
-    settings.sync();
-    return settings.status() == QSettings::NoError;
-}
-
-namespace {
-int providerIndex(VisionProvider provider) { return static_cast<int>(provider); }
-
-QString settingsPrefix(VisionProvider provider)
-{
-    return QStringLiteral("vision/provider-%1/").arg(providerIndex(provider));
-}
-
-QString dashScopeAddress(const QString &workspace)
-{
-    static const QRegularExpression validWorkspace(QStringLiteral("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"));
-    return validWorkspace.match(workspace).hasMatch()
-        ? QStringLiteral("https://%1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1").arg(workspace)
-        : QString{};
-}
-
-QString defaultAddress(VisionProvider provider)
-{
-    switch (provider) {
-    case VisionProvider::DashScope:
-        return dashScopeAddress(qEnvironmentVariable("DASHSCOPE_WORKSPACE_ID").trimmed());
-    case VisionProvider::OpenAI:
-        return QStringLiteral("https://api.openai.com/v1");
-    case VisionProvider::Gemini:
-        return QStringLiteral("https://generativelanguage.googleapis.com/v1beta");
-    case VisionProvider::Compatible:
-        return {};
     }
+
+    error_ = fileError(QStringLiteral("配置字段无效，请检查 profiles 和 activeProfileId。"));
+    if (!array.isArray() || !active.isString())
+        return false;
+    QSet<QString> ids;
+    QVector<StoredProfile> entries;
+    for (const auto &value : array.toArray()) {
+        const auto item = value.toObject();
+        const auto id = item.value(QStringLiteral("id")).toString();
+        const auto name = item.value(QStringLiteral("name")).toString();
+        const auto url = item.value(QStringLiteral("url"));
+        const auto model = item.value(QStringLiteral("modelId"));
+        const auto secret = item.value(QStringLiteral("keyDpapi"));
+        const auto provider = providers.indexOf(item.value(QStringLiteral("provider")).toString());
+        if (id.trimmed().isEmpty() || ids.contains(id) || name.trimmed().isEmpty() || provider < 0
+            || !url.isString() || !model.isString() || (!secret.isUndefined() && !secret.isString()))
+            return false;
+        const auto key = QByteArray::fromBase64Encoding(secret.toString().toLatin1(),
+                                                      QByteArray::AbortOnBase64DecodingErrors);
+        if (!key)
+            return false;
+        ids.insert(id);
+        entries.append({{id, name, {static_cast<VisionProvider>(provider), url.toString(), model.toString()}},
+                        key.decoded, {}});
+    }
+    if (!active.toString().isEmpty() && !ids.contains(active.toString()))
+        return false;
+    active_ = active.toString();
+    profiles_ = entries;
+    error_.clear();
+    return true;
+}
+
+QString VisionProfiles::fileError(const QString &message) const
+{
+    return QStringLiteral("%1\n%2").arg(QDir::toNativeSeparators(path_), message);
+}
+
+QString VisionProfiles::write(const QVector<StoredProfile> &profiles, const QString &active)
+{
+    if (!readable_)
+        return error_;
+    const QFileInfo info(path_);
+    if (!info.dir().exists())
+        return fileError(QStringLiteral("配置目录不存在或无法访问。"));
+    QLockFile lock(path_ + QStringLiteral(".lock"));
+    if (!lock.tryLock(0)) {
+        return fileError(lock.error() == QLockFile::LockFailedError
+            ? QStringLiteral("配置文件正被另一个 AIDA 实例写入，请稍后重试。")
+            : QStringLiteral("无法写入配置目录，请检查路径和写入权限。"));
+    }
+
+    if ((info.exists() || info.isSymLink()) != existing_)
+        return fileError(QStringLiteral("配置文件已变更，请重启 AIDA 后再保存。"));
+    if (existing_) {
+        QFile old(path_);
+        if (!old.open(QIODevice::ReadOnly))
+            return fileError(old.errorString());
+        const auto contents = old.readAll();
+        if (old.error() != QFileDevice::NoError)
+            return fileError(old.errorString());
+        if (contents != disk_)
+            return fileError(QStringLiteral("配置文件已变更，请重启 AIDA 后再保存。"));
+    }
+
+    QJsonArray array;
+    for (const auto &entry : profiles) {
+        const auto &profile = entry.profile;
+        QJsonObject item{{QStringLiteral("id"), profile.id}, {QStringLiteral("name"), profile.name},
+                         {QStringLiteral("provider"), providers.at(static_cast<int>(profile.config.provider))},
+                         {QStringLiteral("url"), profile.config.address}, {QStringLiteral("modelId"), profile.config.model}};
+        if (!entry.encryptedKey.isEmpty())
+            item.insert(QStringLiteral("keyDpapi"), QString::fromLatin1(entry.encryptedKey.toBase64()));
+        array.append(item);
+    }
+    const QJsonObject root{{QStringLiteral("activeProfileId"), active}, {QStringLiteral("profiles"), array}};
+    const auto data = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    QSaveFile file(path_);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
+        return fileError(file.errorString());
+
+    disk_ = data;
+    existing_ = true;
+    profiles_ = profiles;
+    active_ = active;
+    error_.clear();
     return {};
 }
 
-QByteArray environmentKey(const VisionConfig &config)
+const StoredProfile *VisionProfiles::find(const QString &id) const
 {
-    const QUrl target = Protocol::url(config);
-    const auto builtIn = Protocol::url({config.provider, defaultAddress(config.provider), config.model});
-    // Environment keys belong to the official endpoint, including after editing a provider preset.
-    if (target.isEmpty() || target != builtIn)
-        return {};
-    switch (config.provider) {
-    case VisionProvider::DashScope:
-        return qgetenv("DASHSCOPE_API_KEY").trimmed();
-    case VisionProvider::OpenAI:
-        return qgetenv("OPENAI_API_KEY").trimmed();
-    case VisionProvider::Gemini:
-        return qgetenv("GEMINI_API_KEY").trimmed();
-    case VisionProvider::Compatible:
-        break;
+    for (const auto &entry : profiles_) {
+        if (entry.profile.id == id)
+            return &entry;
     }
-    return {};
+    return nullptr;
 }
 
-bool validKey(const QString &key)
+QVector<VisionProfile> VisionProfiles::list() const
 {
-    static const QRegularExpression printable(QStringLiteral("^[!-~]+$"));
-    return printable.match(key).hasMatch();
+    QVector<VisionProfile> result;
+    result.reserve(profiles_.size());
+    for (const auto &entry : profiles_)
+        result.append(entry.profile);
+    return result;
 }
 
-}
-
-QString providerName(VisionProvider provider)
+QByteArray VisionProfiles::key(const StoredProfile &entry) const
 {
-    switch (provider) {
-    case VisionProvider::DashScope: return QStringLiteral("阿里云百炼");
-    case VisionProvider::OpenAI: return QStringLiteral("OpenAI");
-    case VisionProvider::Gemini: return QStringLiteral("Google Gemini");
-    case VisionProvider::Compatible: return QStringLiteral("自定义（OpenAI 兼容）");
-    }
-    return {};
+    if (!entry.sessionKey.isEmpty())
+        return entry.sessionKey;
+    const auto key = entry.encryptedKey.isEmpty() ? VisionKeys::environment(entry.profile.config)
+                                                : VisionKeys::open(entry.profile, entry.encryptedKey);
+    return VisionKeys::valid(key) ? key : QByteArray{};
 }
 
-VisionConfig VisionClient::savedConfig(VisionProvider provider)
+QString VisionProfiles::save(VisionProfile profile, const QString &password)
 {
-    VisionConfig config{provider, defaultAddress(provider), {}};
-    switch (provider) {
-    case VisionProvider::DashScope:
-        config.model = QStringLiteral("qwen3-vl-plus");
-        break;
-    case VisionProvider::OpenAI:
-        config.model = QStringLiteral("gpt-4.1-mini");
-        break;
-    case VisionProvider::Gemini:
-        config.model = QStringLiteral("gemini-3.6-flash");
-        break;
-    case VisionProvider::Compatible:
-        break;
-    }
-    const QSettings settings;
-    const auto prefix = settingsPrefix(provider);
-    const QString address = settings.value(prefix + QStringLiteral("address")).toString().trimmed();
-    if (!address.isEmpty()) {
-        const QString oldWorkspace = provider == VisionProvider::DashScope ? dashScopeAddress(address) : QString{};
-        config.address = oldWorkspace.isEmpty() ? address : oldWorkspace;
-    }
-    config.model = settings.value(prefix + QStringLiteral("model"), config.model).toString();
-    return config;
-}
-
-VisionClient::VisionClient(QObject *parent)
-    : QObject(parent)
-{
-    const QSettings settings;
-    const auto active = VisionProfiles::read(settings.value(QStringLiteral("vision/activeProfile")).toString());
-    if (!active.id.isEmpty()) {
-        profileId_ = active.id;
-        config_ = active.config;
-        apiKey_ = VisionProfiles::readKey(active);
-    } else {
-        const int saved = settings.value(QStringLiteral("vision/selectedProvider")).toInt();
-        config_ = savedConfig(static_cast<VisionProvider>(qBound(0, saved, providerIndex(VisionProvider::Compatible))));
-    }
-    if (apiKey_.isEmpty()) {
-        const auto key = environmentKey(config_);
-        if (validKey(QString::fromLatin1(key)))
-            apiKey_ = key;
-    }
-}
-
-bool VisionClient::configured() const
-{
-    return !config_.model.isEmpty() && !Protocol::url(config_).isEmpty() && !apiKey_.isEmpty();
-}
-
-QString VisionClient::saveProfile(VisionProfile profile, const QString &apiKey)
-{
-    auto &config = profile.config;
-    config.address = config.address.trimmed();
-    config.model = config.model.trimmed();
-    if (config.model.isEmpty())
+    if (!readable_)
+        return error_;
+    profile.name = profile.name.trimmed();
+    profile.config.address = profile.config.address.trimmed();
+    profile.config.model = profile.config.model.trimmed();
+    if (profile.name.isEmpty())
+        return QStringLiteral("请填写配置名称。");
+    if (profile.config.model.isEmpty())
         return QStringLiteral("请填写模型 ID。");
-    if (Protocol::url(config).isEmpty())
-        return QStringLiteral("URL 或模型 ID 无效。");
+    const auto provider = static_cast<int>(profile.config.provider);
+    if (provider < 0 || provider >= providers.size() || Protocol::url(profile.config).isEmpty())
+        return QStringLiteral("请填写有效的接口 URL 和模型 ID。");
 
-    const auto previous = VisionProfiles::read(profile.id);
-    if (!profile.id.isEmpty() && previous.id.isEmpty())
+    const StoredProfile *previous = find(profile.id);
+    if (!profile.id.isEmpty() && !previous)
         return QStringLiteral("找不到这套配置。");
-
-    QString key = apiKey.trimmed();
-    if (key.isEmpty()) {
-        if (!previous.id.isEmpty() && previous.config.provider == config.provider
-            && previous.config.address == config.address) {
-            const auto stored = sessionKeys_.value(profile.id);
-            key = QString::fromLatin1(stored.isEmpty() ? VisionProfiles::readKey(previous) : stored);
-        }
-        if (key.isEmpty())
-            key = QString::fromLatin1(environmentKey(config));
-    }
-    if (!validKey(key))
-        return QStringLiteral("请填写有效的 API Key。");
-
+    const bool sameEndpoint = previous && previous->profile.config.provider == profile.config.provider
+        && previous->profile.config.address == profile.config.address;
     if (profile.id.isEmpty())
         profile.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    profile.name = profile.name.simplified();
-    if (profile.name.isEmpty())
-        profile.name = config.model;
+    StoredProfile entry{profile, {}, {}};
+    const auto input = password.trimmed();
+    if (input.isEmpty()) {
+        if (!sameEndpoint || key(*previous).isEmpty())
+            return QStringLiteral("请填写此接口的 API Key。");
+        entry.encryptedKey = previous->encryptedKey;
+        entry.sessionKey = previous->sessionKey;
+    } else {
+        const auto key = input.toLatin1();
+        if (QString::fromLatin1(key) != input || !VisionKeys::valid(key))
+            return QStringLiteral("API Key 包含无效字符。");
+#ifdef Q_OS_WIN
+        entry.encryptedKey = VisionKeys::seal(profile, key);
+        if (entry.encryptedKey.isEmpty())
+            return fileError(QStringLiteral("Windows 无法加密 API Key。"));
+#else
+        entry.sessionKey = key;
+#endif
+    }
 
-    const auto bytes = key.toLatin1();
-    if (!VisionProfiles::write(profile, bytes))
-        return QStringLiteral("无法保存 API 配置。");
-    profileId_ = profile.id;
-    config_ = config;
-    apiKey_ = bytes;
-    sessionKeys_.insert(profileId_, bytes);
-    return {};
+    auto profiles = profiles_;
+    if (previous)
+        profiles[previous - profiles_.constData()] = entry;
+    else
+        profiles.append(entry);
+    return write(profiles, active_);
+}
+
+QString VisionProfiles::activate(const QString &id)
+{
+    if (!readable_)
+        return error_;
+    const auto *entry = find(id);
+    if (!entry)
+        return QStringLiteral("找不到这套配置。");
+    if (entry->profile.config.model.isEmpty() || Protocol::url(entry->profile.config).isEmpty())
+        return QStringLiteral("请先编辑这套配置的接口 URL 和模型 ID。");
+    if (key(*entry).isEmpty())
+        return QStringLiteral("请先为这套配置填写 API Key。");
+    return active_ == id ? QString{} : write(profiles_, id);
+}
+
+QString VisionProfiles::remove(const QString &id)
+{
+    if (!readable_)
+        return error_;
+    const auto *entry = find(id);
+    if (!entry)
+        return QStringLiteral("找不到这套配置。");
+    auto profiles = profiles_;
+    profiles.removeAt(entry - profiles_.constData());
+    return write(profiles, active_ == id ? QString{} : active_);
 }

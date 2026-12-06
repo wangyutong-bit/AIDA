@@ -9,7 +9,7 @@
   <a href="README.md">English</a> · 简体中文
 </p>
 <p align="center">
-  <a href="#aida-quick-start">快速开始</a> · <a href="#aida-build">从源码构建</a> · <a href="#aida-vision-api">视觉 API</a>
+  <a href="#aida-quick-start">快速开始</a> · <a href="#aida-build">从源码构建</a> · <a href="#aida-ai-config">AI 配置</a>
 </p>
 
 ## 功能
@@ -24,7 +24,7 @@
 
 ## 快速开始
 
-1. 在 **视觉 API** 中选择已有配置，或填写提供商、接口 URL、模型 ID 和 API Key。开启 AI 识别时，待识别图片会发送至配置的接口。
+1. 打开 **AI 配置**，通过 **＋ 新建** 保存配置，再点击 **启用**。识别时，待识别图片会发送到使用中的接口。
 2. 从 **打开** 菜单选择单张图片或图片文件夹，再选择输出目录和 YOLO 或 COCO。新建文件夹任务时，每行输入一个英文类别，例如 `person` 或 `traffic light`。
 3. 审核候选框。单图模式也可输入「框出所有人」后点击 **生成框**。识别失败可重试，等待时也可选择 **转为手工审核**。零候选框的图片仍需明确 **确认空图**。
 4. 点击 **保存** 或按 `Ctrl+S`。文件夹模式会在保存成功后进入下一张。重新打开同一任务，AIDA 会读取输出目录已有的进度。
@@ -57,7 +57,7 @@ cmake --build build --config Release
 
 ### 回归测试
 
-测试需要 Qt Test。测试使用本地模拟视觉 API，覆盖延迟回包、识别失败、逐张保存和 YOLO / COCO 续标。
+测试需要 Qt Test。本地模拟接口覆盖配置切换和迁移、延迟回包、识别失败、逐张保存和 YOLO / COCO 续标。
 
 ```powershell
 cmake -S . -B build "-DCMAKE_PREFIX_PATH=$aidaQt" -DAIDA_BUILD_TESTS=ON
@@ -66,9 +66,9 @@ $env:PATH = "$aidaQt\bin;$env:PATH"
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-<a name="aida-vision-api"></a>
+<a name="aida-ai-config"></a>
 
-## 视觉 API
+## AI 配置
 
 | 提供商 | 默认模型 | 环境变量 |
 | --- | --- | --- |
@@ -85,7 +85,9 @@ ctest --test-dir build -C Release --output-on-failure
 {"objects":[{"label":"person","bbox_2d":[140,90,440,780]}]}
 ```
 
-Windows 使用当前用户的 DPAPI 保存 API Key，其他平台的密钥保留在当前进程。更换提供商或 URL 时需填写新接口的密钥。
+AIDA 将配置列表和当前选择写入 `AIDA.exe` 同级的 UTF-8 文件 `aida-config.json`。可以用文本编辑器修改 `name`、`url`、`modelId` 等普通字段，重启 AIDA 后生效。启动时如果该文件缺失，AIDA 会导入旧版配置和当前选择。
+
+Windows 使用当前用户的 DPAPI 加密 API Key。请通过配置列表中的 **编辑** 修改密钥。提供商和 URL 相同时，留空会沿用原密钥。更换其中任一项后，需为新接口重新填写密钥。其他平台的密钥保留在当前进程。
 
 ## 输出结构
 

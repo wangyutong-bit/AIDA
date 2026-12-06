@@ -64,7 +64,7 @@ void VisionClient::sendImage(const VisionInput &input, const QString &instructio
 {
     cancel();
     if (!configured()) {
-        emit failed(QStringLiteral("请先配置视觉 API。"));
+        emit failed(QStringLiteral("请先设置 AI 配置。"));
         return;
     }
     const bool suggestion = instruction.isEmpty();

@@ -47,15 +47,21 @@ void MockVision::receive(QTcpSocket *socket, QByteArray &bytes)
     if (end < 0)
         return;
     int length = 0;
-    for (const auto &line : bytes.left(end).split('\n')) {
+    const auto headers = bytes.left(end).split('\n');
+    Request request;
+    request.socket = socket;
+    request.path = headers.front().split(' ').value(1);
+    for (const auto &line : headers) {
         if (line.toLower().startsWith("content-length:"))
             length = line.mid(15).trimmed().toInt();
+        if (line.toLower().startsWith("authorization:"))
+            request.authorization = line.mid(14).trimmed();
     }
     if (bytes.size() < end + 4 + length)
         return;
     const auto body = QJsonDocument::fromJson(bytes.mid(end + 4, length)).object();
     bytes.clear();
-    Request request{0, {}, socket};
+    request.model = body.value("model").toString();
     const auto parts = body.value("messages").toArray().first().toObject().value("content").toArray();
     for (const auto &part : parts) {
         const auto object = part.toObject();

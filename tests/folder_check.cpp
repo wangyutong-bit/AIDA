@@ -21,6 +21,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QUuid>
+
+#include <cstdlib>
 
 namespace {
 using namespace Driver;
@@ -55,9 +58,12 @@ bool FolderCheck::setup(MockVision &server)
     QSettings().clear();
     if (!server.listen())
         return false;
-    VisionClient client;
-    return client.saveProfile({{}, "Folder fixture", {VisionProvider::Compatible, server.url(), "fixture"}},
-                              "fixture-key").isEmpty();
+    configPath_ = settings_.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + ".json");
+    VisionClient client(nullptr, configPath_);
+    if (!client.saveProfile({{}, "Folder fixture", {VisionProvider::Compatible, server.url(), "fixture"}},
+                            "fixture-key").isEmpty())
+        return false;
+    return client.activateProfile(client.profiles().front().id).isEmpty();
 }
 
 void FolderCheck::classList()
@@ -85,7 +91,7 @@ void FolderCheck::workflow()
     QVERIFY(dir.isValid() && fixture(photos, {21, 10, 2, 1}) && QDir().mkpath(output.path()));
     MockVision server;
     QVERIFY(setup(server));
-    Window window;
+    Window window(configPath_);
     window.show();
     QVERIFY(openTask(window, true, photos, output.path(), format, input, CancelAt::None, true));
     auto *canvas = window.findChild<Canvas *>();
@@ -233,7 +239,7 @@ void FolderCheck::replacement()
     QVERIFY(dir.isValid() && fixture(first, {1, 2, 10, 21}) && fixture(second, {2}));
     MockVision server;
     QVERIFY(setup(server));
-    Window window;
+    Window window(configPath_);
     window.show();
     QVERIFY(openTask(window, true, first, dir.path(), "YOLO", input));
     QTRY_COMPARE(server.images(), (QList<int>{1}));
@@ -258,7 +264,7 @@ void FolderCheck::single()
     QVERIFY(dir.isValid() && fixture(dir.path(), {1}));
     MockVision server;
     QVERIFY(setup(server));
-    Window window;
+    Window window(configPath_);
     window.show();
     QVERIFY(openTask(window, false, dir.filePath("1.png"), dir.path(), "YOLO"));
     QTRY_COMPARE(server.images(), (QList<int>{1}));
@@ -289,4 +295,16 @@ void FolderCheck::single()
     QVERIFY(label.isFile() && label.size() == 0);
 }
 
-QTEST_MAIN(FolderCheck)
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    app.setAttribute(Qt::AA_Use96Dpi);
+    const auto args = app.arguments();
+    if (args.size() == 5 && args.at(1) == QStringLiteral("--check-ai-profile")) {
+        const VisionClient client(nullptr, args.at(2));
+        return client.configured() && client.activeProfileId() == args.at(3) && client.config().model == args.at(4)
+            ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    FolderCheck check;
+    return QTest::qExec(&check, argc, argv);
+}
