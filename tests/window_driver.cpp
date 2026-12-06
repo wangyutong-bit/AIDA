@@ -51,7 +51,7 @@ bool openTask(Window &window, bool batch, const QString &source, const QString &
     QObject::connect(&timer, &QTimer::timeout, &window, [&] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         if (auto *picker = qobject_cast<QFileDialog *>(dialog)) {
-            const bool destination = picker->windowTitle() == QStringLiteral("选择输出文件夹");
+            const bool destination = picker->windowTitle() == L::tr("Choose Output Folder");
             if (cancel == (destination ? CancelAt::Output : CancelAt::Input))
                 picker->reject();
             else {

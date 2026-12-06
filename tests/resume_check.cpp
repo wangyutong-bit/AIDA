@@ -12,6 +12,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QScrollBar>
 #include <QStyleOptionSlider>
 #include <QTest>
@@ -93,6 +94,17 @@ void FolderCheck::resume()
         auto *menu = boxMenu(window, *canvas, screenPoint(*canvas, {54, 40}));
         QVERIFY(menu);
         QCOMPARE(list->currentRow(), 0);
+        auto *move = action(menu, QStringLiteral("移动框"));
+        QVERIFY(move && move->isEnabled());
+        QSignalSpy moved(canvas, &Canvas::boxMoved);
+        menu->hide();
+        move->trigger();
+        QTest::mousePress(canvas, Qt::LeftButton, {}, screenPoint(*canvas, {54, 40}));
+        const auto movedCenter = screenPoint(*canvas, {59, 45});
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, movedCenter);
+        QCOMPARE(moved.size(), 1);
+        menu = boxMenu(window, *canvas, movedCenter);
+        QVERIFY(menu);
         auto *rename = action(menu, QStringLiteral("修改类别"));
         QVERIFY(pickClass(window, classes, QStringLiteral("traffic light"), [&] {
             menu->hide();
@@ -109,12 +121,10 @@ void FolderCheck::resume()
         QVERIFY(yolo ? revised.startsWith("2 ") : revised.contains("\"category_id\":3"));
         QCOMPARE(records(output, format, "2"), second);
 
-        auto *draw = window.findChild<QPushButton *>("drawBox");
         const auto start = screenPoint(*canvas, {140, 62});
         const auto end = screenPoint(*canvas, {202, 98});
         const auto center = screenPoint(*canvas, {171, 80});
         const auto add = [&] {
-            draw->setChecked(true);
             QTest::mousePress(canvas, Qt::LeftButton, {}, start);
             return pickClass(window, classes, QStringLiteral("car"), [&] {
                 QTest::mouseRelease(canvas, Qt::LeftButton, {}, end);
@@ -210,7 +220,9 @@ void FolderCheck::resumeCollision()
 
 void FolderCheck::scrollBar()
 {
-    Window window(settings_.filePath("scroll-config.json"));
+    const auto path = settings_.filePath("scroll-config.json");
+    QVERIFY(VisionClient(nullptr, path).saveUi(QStringLiteral("en"), true).isEmpty());
+    Window window(path);
     window.show();
     auto *list = window.findChild<QListWidget *>("annotations");
     for (int i = 1; i <= 93; ++i)

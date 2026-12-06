@@ -1,18 +1,23 @@
 #include "window.h"
 
+#include "language.h"
+
 #include "canvas.h"
 #include "combo.h"
 #include "ui.h"
+#include "welcome.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QSplitter>
-#include <QTimer>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 
 using Ui::button;
@@ -22,6 +27,7 @@ using Ui::text;
 Window::Window(const QString &configPath)
     : vision_(nullptr, configPath)
 {
+    language_.set(vision_.language());
     setWindowTitle(QStringLiteral("AIDA"));
     resize(1160, 760);
     setMinimumSize(900, 620);
@@ -38,20 +44,26 @@ Window::Window(const QString &configPath)
     auto *toolbar = new QHBoxLayout(header);
     toolbar->setContentsMargins(12, 9, 16, 9);
     toolbar->setSpacing(7);
-    toolbar->addWidget(Ui::wordmark());
-    toolbar->addSpacing(13);
-    auto *open = new MenuButton(QStringLiteral("打开"));
+    tools_ = new QWidget(header);
+    auto *tools = new QHBoxLayout(tools_);
+    tools->setContentsMargins(0, 0, 0, 0);
+    tools->setSpacing(7);
+    toolbar->addWidget(tools_);
+    tools->addWidget(Ui::wordmark());
+    tools->addSpacing(13);
+    auto *open = new MenuButton(QString{});
     open->setObjectName(QStringLiteral("openTask"));
-    toolbar->addWidget(open);
-    auto *openImage = open->menu()->addAction(QStringLiteral("打开图片"));
-    auto *openFolder = open->menu()->addAction(QStringLiteral("打开文件夹"));
+    open->menu()->setObjectName(QStringLiteral("openMenu"));
+    tools->addWidget(open);
+    auto *openImage = open->menu()->addAction(QString{});
+    auto *openFolder = open->menu()->addAction(QString{});
     openImage->setObjectName(QStringLiteral("openImage"));
     openFolder->setObjectName(QStringLiteral("openFolder"));
-    auto *fit = button(QStringLiteral("适合窗口"), toolbar);
-    draw_ = button(QStringLiteral("补画框"), toolbar, "drawBox");
-    draw_->setCheckable(true);
-    previous_ = button(QStringLiteral("上一张"), toolbar, "previousImage");
-    next_ = button(QStringLiteral("下一张"), toolbar, "nextImage");
+    openImage->setIcon(Ui::openIcon(false));
+    openFolder->setIcon(Ui::openIcon(true));
+    auto *fit = button({}, tools);
+    previous_ = button({}, toolbar, "previousImage");
+    next_ = button({}, toolbar, "nextImage");
     progress_ = text({}, "imageProgress");
     toolbar->addWidget(progress_);
     savedProgress_ = text({}, "saveProgress");
@@ -60,9 +72,32 @@ Window::Window(const QString &configPath)
     fileInfo_ = text({}, "filename");
     fileInfo_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     toolbar->addWidget(fileInfo_, 1);
-    auto *settings = button(QStringLiteral("AI 配置"), toolbar, "visionSettings");
+    auto *settings = button({}, toolbar, "visionSettings");
+    auto *language = new MenuButton(QString{});
+    language->setObjectName(QStringLiteral("languageMenu"));
+    toolbar->addWidget(language);
+    auto *languages = new QActionGroup(language);
+    languages->setExclusive(false);
+    for (const auto &code : {QStringLiteral("en"), QStringLiteral("zh_CN")}) {
+        auto *action = language->menu()->addAction(Language::name(code));
+        action->setObjectName(QStringLiteral("language_") + code);
+        action->setData(code);
+        action->setCheckable(true);
+        languages->addAction(action);
+    }
+    connect(languages, &QActionGroup::triggered, this, [this, languages](QAction *action) {
+        setLanguage(action->data().toString());
+        for (auto *item : languages->actions())
+            item->setChecked(item->data().toString() == language_.code());
+    });
     layout->addWidget(header);
+    configAlert_ = text(vision_.configError(), "interfaceError");
+    configAlert_->setWordWrap(true);
+    configAlert_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    configAlert_->setVisible(!configAlert_->text().isEmpty());
+    layout->addWidget(configAlert_);
 
+    work_ = new QStackedWidget(root);
     auto *splitter = new QSplitter;
     splitter->setChildrenCollapsible(false);
     splitter->setHandleWidth(3);
@@ -82,57 +117,59 @@ Window::Window(const QString &configPath)
     visionLayout->setSpacing(8);
     prompt_ = new QLineEdit;
     prompt_->setObjectName(QStringLiteral("instruction"));
-    prompt_->setAccessibleName(QStringLiteral("标注指令"));
     prompt_->setMaxLength(500);
-    prompt_->setPlaceholderText(QStringLiteral("例如“框出所有车辆”"));
-    instructionLabel_ = text(QStringLiteral("标注指令"), "section");
+    instructionLabel_ = text({}, "section");
     instructionLabel_->setBuddy(prompt_);
     visionLayout->addWidget(instructionLabel_);
     visionLayout->addWidget(prompt_);
     auto *actions = new QHBoxLayout;
-    scan_ = button(QStringLiteral("识别对象"), actions, "suggestObjects");
-    generate_ = button(QStringLiteral("生成框"), actions, "primary");
+    scan_ = button({}, actions, "suggestObjects");
+    generate_ = button({}, actions, "primary");
     actions->setStretch(1, 1);
     visionLayout->addLayout(actions);
     visionStatus_ = text({}, "visionStatus");
     visionLayout->addWidget(visionStatus_);
-    manual_ = button(QStringLiteral("转为手工审核"), visionLayout, "manualReview");
-    visionErrorButton_ = button(QStringLiteral("查看识别错误"), visionLayout, "visionError");
+    manual_ = button({}, visionLayout, "manualReview");
+    visionErrorButton_ = button({}, visionLayout, "visionError");
     visionErrorButton_->hide();
     side->addWidget(visionPanel);
     side->addSpacing(5);
     auto *review = new QHBoxLayout;
-    review->addWidget(text(QStringLiteral("标注"), "section"), 1);
+    auto *reviewTitle = text({}, "section");
+    review->addWidget(reviewTitle, 1);
     count_ = text({}, "annotationCount");
     review->addWidget(count_);
     auto *editMenu = new DropMenu(this);
     editMenu->setObjectName(QStringLiteral("boxMenu"));
-    approve_ = editMenu->addAction(QStringLiteral("接受选中框"));
-    rename_ = editMenu->addAction(QStringLiteral("修改类别"));
-    remove_ = editMenu->addAction(QStringLiteral("删除框"));
+    approve_ = editMenu->addAction(QString{});
+    move_ = editMenu->addAction(QString{});
+    rename_ = editMenu->addAction(QString{});
+    remove_ = editMenu->addAction(QString{});
     side->addLayout(review);
     suggestions_ = new Combo;
     suggestions_->setObjectName(QStringLiteral("suggestions"));
-    suggestions_->setAccessibleName(QStringLiteral("类别筛选"));
     suggestions_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     suggestions_->setMinimumContentsLength(7);
     side->addWidget(suggestions_);
     list_ = new QListWidget;
     list_->setObjectName(QStringLiteral("annotations"));
-    list_->setAccessibleName(QStringLiteral("标注列表"));
     list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     side->addWidget(list_, 1);
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
     auto *finish = new QHBoxLayout;
-    approveAll_ = button(QStringLiteral("确认全部"), finish, "approveAll");
-    save_ = button(QStringLiteral("保存"), finish, "saveImage");
-    save_->setShortcut(QKeySequence::Save);
-    save_->setToolTip(QStringLiteral("保存当前图片的标注（Ctrl+S）"));
+    approveAll_ = button({}, finish, "approveAll");
+    save_ = button({}, finish, "saveImage");
     side->addLayout(finish);
     splitter->addWidget(inspector);
     splitter->setStretchFactor(0, 1);
     splitter->setSizes({837, 320});
-    layout->addWidget(splitter, 1);
+    work_->addWidget(splitter);
+    if (!vision_.welcomeShown()) {
+        welcome_ = new Welcome(openImage, openFolder, work_);
+        work_->setCurrentIndex(work_->addWidget(welcome_));
+        tools_->hide();
+    }
+    layout->addWidget(work_, 1);
 
     connect(openImage, &QAction::triggered, this, [this] { openTask(false); });
     connect(openFolder, &QAction::triggered, this, [this] { openTask(true); });
@@ -140,14 +177,11 @@ Window::Window(const QString &configPath)
     connect(next_, &QPushButton::clicked, this, [this] { stepImage(1); });
     connect(new QShortcut(QKeySequence::Open, this), &QShortcut::activated, openImage, &QAction::trigger);
     connect(fit, &QPushButton::clicked, canvas_, &Canvas::fit);
-    connect(draw_, &QPushButton::toggled, canvas_, &Canvas::setDrawMode);
-    connect(new QShortcut(QKeySequence(Qt::Key_B), canvas_, nullptr, nullptr, Qt::WidgetShortcut),
-            &QShortcut::activated, draw_, &QPushButton::click);
     connect(settings, &QPushButton::clicked, this, &Window::editApi);
     connect(&vision_, &VisionClient::profileChanged, this, &Window::applyProfile);
     connect(scan_, &QPushButton::clicked, this, [this] { run(VisionAction::Categories); });
     connect(visionErrorButton_, &QPushButton::clicked, this, [this] {
-        notify(this, QMessageBox::Warning, QStringLiteral("AI 识别"), visionError_, visionDetails_);
+        notify(this, QMessageBox::Warning, L::tr("AI Detection"), visionError_.text(), visionDetails_);
     });
     connect(generate_, &QPushButton::clicked, this, [this] {
         if (folder_.active()) {
@@ -168,50 +202,7 @@ Window::Window(const QString &configPath)
         doc().filter(suggestions_->currentData().toString());
         refresh();
     });
-    connect(&vision_, &VisionClient::suggestionsReady, this, [this](const QStringList &labels) {
-        if (!busy_ || folder_.active())
-            return;
-        busy_ = false;
-        singleState_ = doc().boxes().isEmpty() ? Folder::State::Empty : Folder::State::Ready;
-        doc().suggest(labels);
-        refresh();
-    });
-    connect(&vision_, &VisionClient::boxesReady, this, [this](const QVector<Annotation> &predictions) {
-        if (folder_.active()) {
-            if (folder_.job() >= 0) {
-                const bool current = folder_.job() == folder_.index();
-                folder_.complete(predictions);
-                folderDone(current);
-            }
-            return;
-        }
-        if (!busy_)
-            return;
-        const bool automatic = visionAction_ == VisionAction::AutomaticBoxes;
-        busy_ = false;
-        singleState_ = predictions.isEmpty() ? Folder::State::Empty : Folder::State::Ready;
-        const int added = doc().merge(predictions, requestedCategory_, automatic);
-        if (added && !automatic)
-            draw_->setChecked(false);
-        refresh();
-    });
-    connect(&vision_, &VisionClient::failed, this, [this](const QString &error, const QString &details) {
-        if (folder_.active()) {
-            if (folder_.job() >= 0) {
-                const bool current = folder_.job() == folder_.index();
-                folder_.fail(error, details);
-                folderDone(current);
-            }
-            return;
-        }
-        if (!busy_)
-            return;
-        busy_ = false;
-        singleState_ = Folder::State::Failed;
-        visionError_ = error;
-        visionDetails_ = details;
-        refresh();
-    });
+    connectVision();
     connect(canvas_, &Canvas::selected, this, &Window::select);
     connect(canvas_, &Canvas::boxDrawn, this, &Window::addBox);
     connect(canvas_, &Canvas::boxMoved, this, [this](int index, const QRectF &bounds) {
@@ -226,7 +217,7 @@ Window::Window(const QString &configPath)
     const auto openEdit = [this, editMenu](int index, const QPoint &globalPos) {
         if (!doc().visible(index))
             return;
-        draw_->setChecked(false);
+        canvas_->cancelGesture();
         select(index);
         editMenu->popup(globalPos);
     };
@@ -237,6 +228,7 @@ Window::Window(const QString &configPath)
             openEdit(index.row(), list_->viewport()->mapToGlobal(pos));
     });
     connect(list_, &QListWidget::itemDoubleClicked, this, [this] { editLabel(); });
+    connect(move_, &QAction::triggered, canvas_, &Canvas::moveSelected);
     connect(rename_, &QAction::triggered, this, &Window::editLabel);
     connect(remove_, &QAction::triggered, this, [this] {
         if (folder_.active() && doc().selected() >= 0)
@@ -264,12 +256,37 @@ Window::Window(const QString &configPath)
             refresh();
     });
     connect(save_, &QPushButton::clicked, this, &Window::saveCurrent);
+    connect(new QShortcut(QKeySequence::Save, this), &QShortcut::activated, save_, &QPushButton::click);
     qApp->installEventFilter(this);
-    refresh();
-    if (!vision_.configError().isEmpty()) {
-        QTimer::singleShot(0, this, [this] {
-            if (!vision_.configError().isEmpty())
-                notify(this, QMessageBox::Warning, QStringLiteral("AI 配置"), vision_.configError());
-        });
-    }
+    Ui::onLanguage(this, [=] {
+        open->setText(L::tr("Open"));
+        openImage->setText(L::tr("Open Image…"));
+        openFolder->setText(L::tr("Open Folder…"));
+        fit->setText(L::tr("Fit to Window"));
+        previous_->setText(L::tr("Previous"));
+        next_->setText(L::tr("Next"));
+        settings->setText(L::tr("AI Settings"));
+        language->setText(Language::name(language_.code()));
+        language->setAccessibleName(L::tr("Language") + QStringLiteral(" · ") + language->text());
+        for (auto *action : languages->actions())
+            action->setChecked(action->data().toString() == language_.code());
+        instructionLabel_->setText(L::tr("Annotation Prompt"));
+        prompt_->setAccessibleName(instructionLabel_->text());
+        prompt_->setPlaceholderText(L::tr("For example, “Annotate all cars”"));
+        scan_->setText(L::tr("Suggest Objects"));
+        manual_->setText(L::tr("Switch to Manual Review"));
+        visionErrorButton_->setText(L::tr("View Detection Error"));
+        reviewTitle->setText(L::tr("Annotations"));
+        approve_->setText(L::tr("Accept Box"));
+        move_->setText(L::tr("Move Box"));
+        rename_->setText(L::tr("Change Class"));
+        remove_->setText(L::tr("Delete Box"));
+        suggestions_->setAccessibleName(L::tr("Class Filter"));
+        list_->setAccessibleName(L::tr("Annotation List"));
+        save_->setText(L::tr("Save"));
+        save_->setToolTip(L::tr("Save annotations for the current image (Ctrl+S)"));
+        const int scroll = list_->verticalScrollBar()->value();
+        refresh();
+        list_->verticalScrollBar()->setValue(scroll);
+    });
 }

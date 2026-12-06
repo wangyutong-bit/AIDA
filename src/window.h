@@ -18,6 +18,8 @@ class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QComboBox;
+class QStackedWidget;
+class Welcome;
 
 class Window : public QMainWindow {
     Q_OBJECT
@@ -27,11 +29,16 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
     enum class VisionAction { Categories, TargetBoxes, AutomaticBoxes };
 
+    void setLanguage(const QString &code);
+    void connectVision();
+    void dismissWelcome();
+    void saveInterface();
     void openTask(bool batch);
     void stepImage(int offset);
     void showImage(const QString &path, const QImage &image);
@@ -64,6 +71,7 @@ private:
     const Session &doc() const { return folder_.active() ? folder_.current().session : single_; }
 
     VisionClient vision_;
+    Language language_;
     Folder folder_;
     Session single_;
     Output output_;
@@ -76,11 +84,16 @@ private:
     bool askingForConfig_ = false;
     Folder::State singleState_ = Folder::State::Idle;
     VisionAction visionAction_ = VisionAction::TargetBoxes;
-    QString visionError_;
+    Notice visionError_;
     QString visionDetails_;
     QString requestedCategory_;
     QString sentInstruction_;
     Canvas *canvas_;
+    QStackedWidget *work_;
+    QWidget *tools_;
+    Welcome *welcome_ = nullptr;
+    QLabel *configAlert_;
+    bool firstShow_ = true;
     QLabel *fileInfo_;
     QLabel *progress_;
     QLabel *savedProgress_;
@@ -92,7 +105,6 @@ private:
     QListWidget *list_;
     QPushButton *previous_;
     QPushButton *next_;
-    QPushButton *draw_;
     QPushButton *scan_;
     QPushButton *generate_;
     QPushButton *manual_;
@@ -100,6 +112,7 @@ private:
     QAction *rename_;
     QAction *remove_;
     QAction *approve_;
+    QAction *move_;
     QPushButton *approveAll_;
     QPushButton *save_;
 };

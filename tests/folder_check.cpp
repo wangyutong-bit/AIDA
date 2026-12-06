@@ -3,6 +3,7 @@
 #include "window_driver.h"
 
 #include "../src/canvas.h"
+#include "../src/protocol.h"
 #include "../src/window.h"
 
 #include <QApplication>
@@ -11,10 +12,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineF>
 #include <QListWidget>
 #include <QLockFile>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
@@ -40,6 +43,12 @@ void saveKey(Canvas *canvas)
     canvas->setFocus();
     QTest::keyClick(canvas, Qt::Key_S, Qt::ControlModifier);
 }
+
+void movePointer(Canvas &canvas, const QPoint &point, Qt::MouseButtons buttons = Qt::NoButton)
+{
+    QMouseEvent event(QEvent::MouseMove, point, canvas.mapToGlobal(point), Qt::NoButton, buttons, Qt::NoModifier);
+    QApplication::sendEvent(&canvas, &event);
+}
 }
 
 void FolderCheck::initTestCase()
@@ -60,6 +69,8 @@ bool FolderCheck::setup(MockVision &server)
         return false;
     configPath_ = settings_.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces) + ".json");
     VisionClient client(nullptr, configPath_);
+    if (!client.saveUi(QStringLiteral("zh_CN"), true).isEmpty())
+        return false;
     if (!client.saveProfile({{}, "Folder fixture", {VisionProvider::Compatible, server.url(), "fixture"}},
                             "fixture-key").isEmpty())
         return false;
@@ -72,6 +83,54 @@ void FolderCheck::classList()
     QVERIFY(Folder::parseClasses(QStringLiteral("\n \n")).isEmpty());
     QVERIFY(Folder::parseClasses(QStringLiteral("123 -_\ncar")).isEmpty());
     QVERIFY(Folder::parseClasses(QStringLiteral("people\n小汽车")).isEmpty());
+}
+
+void FolderCheck::nestedBoxes()
+{
+    QTemporaryDir dir;
+    const auto input = dir.filePath("input");
+    const auto output = dir.filePath("output");
+    QVERIFY(dir.isValid() && fixture(input, {1}) && QDir().mkpath(output));
+    MockVision server;
+    QVERIFY(setup(server));
+    Window window(configPath_);
+    window.show();
+    QVERIFY(openTask(window, true, input, output, "YOLO", "house"));
+    QTRY_COMPARE(server.images(), (QList<int>{1}));
+
+    const QList<QJsonArray> coordinates{
+        {35, 0, 71, 58}, {64, 19, 110, 85}, {26, 74, 73, 141}, {133, 45, 185, 123},
+        {96, 50, 147, 123}, {107, 91, 164, 158}, {26, 121, 79, 192}, {57, 103, 113, 174},
+        {68, 151, 116, 212}, {26, 169, 70, 234}, {64, 187, 115, 246}, {26, 265, 63, 339},
+        {50, 251, 107, 335}, {284, 135, 344, 216}, {249, 185, 320, 275}, {232, 216, 295, 280},
+        {206, 107, 274, 194}, {163, 166, 248, 282}, {178, 277, 252, 379}, {130, 278, 204, 375}
+    };
+    QJsonArray boxes;
+    for (const auto &coords : coordinates)
+        boxes.append(QJsonObject{{"house", QJsonObject{{"bbox_2d", coords}}}, {"label", "house"}});
+    const auto json = QJsonDocument(QJsonObject{{"objects", boxes}}).toJson(QJsonDocument::Compact);
+    server.replyContent(0, QStringLiteral("```json\n%1\n```").arg(QString::fromUtf8(json)));
+    auto *status = window.findChild<QLabel *>("visionStatus");
+    QTRY_VERIFY(status->text() != QStringLiteral("识别中"));
+    QCOMPARE(status->text(), QStringLiteral("识别完成"));
+    const auto *annotations = window.findChild<QListWidget *>("annotations");
+    QCOMPARE(annotations->count(), coordinates.size());
+    QVERIFY(annotations->item(0)->text().contains(QStringLiteral("house  ·  待审核")));
+    window.findChild<QPushButton *>("approveAll")->click();
+    window.findChild<QPushButton *>("saveImage")->click();
+    const auto saved = read(QDir(output).filePath("labels/1.txt")).split('\n');
+    QCOMPARE(saved.size(), coordinates.size() + 1);
+    QCOMPARE(saved.first(), QByteArray("0 0.05300000 0.02900000 0.03600000 0.05800000"));
+    QVERIFY(server.requests().front().prompt.contains(QStringLiteral("without Markdown fences")));
+
+    const auto wrapped = Protocol::items(QStringLiteral(
+        R"({"label":"House","house":{"box_2d":[100,250,300,750]}})"), false).toArray();
+    QCOMPARE(wrapped.size(), 1);
+    const auto gemini = Protocol::box(wrapped.first(), QSize(240, 120), false);
+    QCOMPARE(gemini.label, QStringLiteral("house"));
+    QCOMPARE(gemini.bounds, QRectF(60, 12, 120, 24));
+    const auto mismatched = QJsonObject{{"label", "car"}, {"house", QJsonObject{{"bbox_2d", coordinates.front()}}}};
+    QVERIFY(!Protocol::box(mismatched, QSize(240, 120), false).bounds.isValid());
 }
 
 void FolderCheck::workflow_data()
@@ -162,7 +221,6 @@ void FolderCheck::workflow()
     QVERIFY(yolo ? second.startsWith("1 ") : second.contains("\"category_id\":2"));
     QCOMPARE(progress->text(), QStringLiteral("3 / 4"));
     QTRY_COMPARE(status->text(), QStringLiteral("识别失败"));
-    QVERIFY(window.findChild<QPushButton *>("drawBox")->isEnabled());
     auto *retry = window.findChild<QPushButton *>("primary");
     QCOMPARE(retry->text(), QStringLiteral("重试识别"));
     retry->click();
@@ -269,19 +327,15 @@ void FolderCheck::single()
     QVERIFY(openTask(window, false, dir.filePath("1.png"), dir.path(), "YOLO"));
     QTRY_COMPARE(server.images(), (QList<int>{1}));
     auto *canvas = window.findChild<Canvas *>();
-    auto *draw = window.findChild<QPushButton *>("drawBox");
-    draw->click();
-    draw->click();
-    QCOMPARE(canvas->cursor().shape(), Qt::ArrowCursor);
+    QVERIFY(!window.findChild<QPushButton *>("drawBox"));
     QSignalSpy drawn(canvas, &Canvas::boxDrawn);
-    draw->click();
     const auto start = screenPoint(*canvas, {100, 40});
     const auto end = screenPoint(*canvas, {135, 75});
     QTest::mousePress(canvas, Qt::LeftButton, {}, start);
-    QTest::mouseMove(canvas, end);
+    movePointer(*canvas, end, Qt::LeftButton);
     QTest::keyClick(canvas, Qt::Key_Escape);
     QTest::mouseRelease(canvas, Qt::LeftButton, {}, end);
-    QVERIFY(!draw->isChecked() && drawn.isEmpty());
+    QVERIFY(drawn.isEmpty());
     auto *approve = window.findChild<QPushButton *>("approveAll");
     QVERIFY(!approve->isVisible());
     server.reply(0, {});
@@ -293,6 +347,67 @@ void FolderCheck::single()
     QTRY_COMPARE(window.findChild<QLabel *>("saveProgress")->text(), QStringLiteral("已保存 1 / 1"));
     const QFileInfo label(dir.filePath("labels/1.txt"));
     QVERIFY(label.isFile() && label.size() == 0);
+}
+
+void FolderCheck::canvasGestures()
+{
+    Canvas canvas;
+    canvas.resize(600, 360);
+    QImage image(imageSize, QImage::Format_RGB32);
+    image.fill(Qt::white);
+    canvas.setImage(image);
+    const QRectF existing(40, 25, 96, 53);
+    canvas.setBoxes({{existing, QStringLiteral("car"), true}}, {Qt::blue}, {}, 0, Qt::green);
+    canvas.show();
+
+    const auto body = screenPoint(canvas, {68, 44});
+    const auto inside = screenPoint(canvas, {109, 64});
+    QSignalSpy drawn(&canvas, &Canvas::boxDrawn);
+    QSignalSpy moved(&canvas, &Canvas::boxMoved);
+    QSignalSpy selected(&canvas, &Canvas::selected);
+    movePointer(canvas, QPoint(9, 10));
+    QCOMPARE(canvas.cursor().shape(), Qt::ArrowCursor);
+    movePointer(canvas, body);
+    QCOMPARE(canvas.cursor().shape(), Qt::CrossCursor);
+    QTest::mouseClick(&canvas, Qt::LeftButton, {}, body);
+    QCOMPARE(selected.size(), 1);
+    QCOMPARE(selected.front().front().toInt(), 0);
+
+    const auto drag = [&canvas](QPoint start, QPoint end) {
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, start);
+        movePointer(canvas, end, Qt::LeftButton);
+        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, end);
+    };
+    drag(QPoint(9, 10), body);
+    QVERIFY(drawn.isEmpty() && moved.isEmpty());
+    drag(body, inside);
+    QCOMPARE(drawn.size(), 1);
+    QVERIFY(moved.isEmpty());
+    QVERIFY(existing.contains(drawn.front().front().toRectF()));
+
+    canvas.moveSelected();
+    movePointer(canvas, body);
+    QCOMPARE(canvas.cursor().shape(), Qt::SizeAllCursor);
+    drag(body, screenPoint(canvas, {78, 52}));
+    QCOMPARE(drawn.size(), 1);
+    QCOMPARE(moved.size(), 1);
+    QCOMPARE(moved.front().at(0).toInt(), 0);
+    const auto translated = moved.front().at(1).toRectF();
+    QCOMPARE(translated.size(), existing.size());
+    QVERIFY(QLineF(translated.topLeft(), QPointF(50, 33)).length() < 1);
+
+    drag(screenPoint(canvas, existing.bottomRight()), screenPoint(canvas, {155, 94}));
+    QCOMPARE(drawn.size(), 1);
+    QCOMPARE(moved.size(), 2);
+    const auto resized = moved.last().at(1).toRectF();
+    QCOMPARE(resized.topLeft(), existing.topLeft());
+    QVERIFY(QLineF(resized.bottomRight(), QPointF(155, 94)).length() < 1);
+
+    QTest::mousePress(&canvas, Qt::LeftButton, {}, body);
+    movePointer(canvas, inside, Qt::LeftButton);
+    canvas.setImage(image);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, {}, inside);
+    QCOMPARE(drawn.size(), 1);
 }
 
 int main(int argc, char **argv)

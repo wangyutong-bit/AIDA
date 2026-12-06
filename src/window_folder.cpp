@@ -1,5 +1,7 @@
 #include "window.h"
 
+#include "language.h"
+
 #include "canvas.h"
 
 #include <QApplication>
@@ -10,6 +12,52 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QtConcurrentRun>
+
+void Window::connectVision()
+{
+    connect(&vision_, &VisionClient::suggestionsReady, this, [this](const QStringList &labels) {
+        if (!busy_ || folder_.active())
+            return;
+        busy_ = false;
+        singleState_ = doc().boxes().isEmpty() ? Folder::State::Empty : Folder::State::Ready;
+        doc().suggest(labels);
+        refresh();
+    });
+    connect(&vision_, &VisionClient::boxesReady, this, [this](const QVector<Annotation> &predictions) {
+        if (folder_.active()) {
+            if (folder_.job() >= 0) {
+                const bool current = folder_.job() == folder_.index();
+                folder_.complete(predictions);
+                folderDone(current);
+            }
+            return;
+        }
+        if (!busy_)
+            return;
+        const bool automatic = visionAction_ == VisionAction::AutomaticBoxes;
+        busy_ = false;
+        singleState_ = predictions.isEmpty() ? Folder::State::Empty : Folder::State::Ready;
+        doc().merge(predictions, requestedCategory_, automatic);
+        refresh();
+    });
+    connect(&vision_, &VisionClient::failed, this, [this](const Notice &error, const QString &details) {
+        if (folder_.active()) {
+            if (folder_.job() >= 0) {
+                const bool current = folder_.job() == folder_.index();
+                folder_.fail(error, details);
+                folderDone(current);
+            }
+            return;
+        }
+        if (!busy_)
+            return;
+        busy_ = false;
+        singleState_ = Folder::State::Failed;
+        visionError_ = error;
+        visionDetails_ = details;
+        refresh();
+    });
+}
 
 void Window::stepImage(int offset)
 {
@@ -23,14 +71,14 @@ void Window::showImage(const QString &path, const QImage &image)
     imagePath_ = path;
     image_ = image;
     requestedCategory_.clear();
-    visionError_.clear();
+    visionError_ = {};
     visionDetails_.clear();
     visionErrorButton_->hide();
-    draw_->setChecked(false);
     canvas_->setImage(image_);
     fileInfo_->setText(QFileInfo(path).fileName());
     fileInfo_->setToolTip(path);
     fileInfo_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    dismissWelcome();
     refresh();
 }
 
@@ -65,7 +113,7 @@ void Window::queueFolder()
         const auto input = watcher->result();
         if (input.size.isEmpty()) {
             const bool current = folder_.job() == folder_.index();
-            folder_.fail(QStringLiteral("无法读取图片。"), {});
+            folder_.fail({QT_TRANSLATE_NOOP("L", "Could not read the image."), {}}, {});
             folderDone(current);
         } else {
             vision_.detectAllowed(input, folder_.classes());
@@ -132,10 +180,8 @@ bool Window::eventFilter(QObject *object, QEvent *event)
         return QMainWindow::eventFilter(object, event);
 
     const auto *key = static_cast<QKeyEvent *>(event);
-    if (key->key() == Qt::Key_Escape && draw_->isChecked()) {
-        draw_->setChecked(false);
+    if (key->key() == Qt::Key_Escape && canvas_->cancelGesture())
         return true;
-    }
     if (folder_.active() && key->modifiers() == Qt::NoModifier && !qobject_cast<const QLineEdit *>(widget)) {
         if (key->key() == Qt::Key_Left || key->key() == Qt::Key_Right) {
             stepImage(key->key() == Qt::Key_Left ? -1 : 1);

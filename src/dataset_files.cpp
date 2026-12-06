@@ -1,5 +1,7 @@
 #include "dataset_files.h"
 
+#include "language.h"
+
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
@@ -25,7 +27,7 @@ QString collisionStem(const QString &source)
 bool readCatalog(const QDir &dir, DatasetFormat format, Catalog &catalog, QString *error)
 {
     if (!dir.exists()) {
-        *error = QStringLiteral("输出文件夹不可用。%1").arg(dir.absolutePath());
+        *error = L::tr("The output folder is unavailable. %1").arg(dir.absolutePath());
         return false;
     }
     QFile file(dataPath(dir, format));
@@ -33,7 +35,7 @@ bool readCatalog(const QDir &dir, DatasetFormat format, Catalog &catalog, QStrin
     if (!catalog.exists)
         return true;
     if (!file.open(QIODevice::ReadOnly)) {
-        *error = QStringLiteral("无法读取 %1。%2").arg(file.fileName(), file.errorString());
+        *error = L::tr("Could not read %1. %2").arg(file.fileName(), file.errorString());
         return false;
     }
     catalog.previous = file.readAll();
@@ -54,14 +56,14 @@ bool readCatalog(const QDir &dir, DatasetFormat format, Catalog &catalog, QStrin
         catalog.coco = QJsonDocument::fromJson(catalog.previous).object();
         const auto categories = catalog.coco.value("categories");
         if (!catalog.coco.value("images").isArray() || !catalog.coco.value("annotations").isArray() || !categories.isArray()) {
-            *error = QStringLiteral("现有 annotations.json 格式不正确。");
+            *error = L::tr("The existing annotations.json has an invalid format.");
             return false;
         }
         for (const auto value : categories.toArray()) {
             const auto category = value.toObject();
             const auto id = category.value("id").toInteger(-1);
             if (id < 0 || catalog.ids.contains(id)) {
-                *error = QStringLiteral("现有 COCO 类别编号无效或重复。");
+                *error = L::tr("The existing COCO category IDs are invalid or duplicated.");
                 return false;
             }
             catalog.ids.append(id);
@@ -71,7 +73,7 @@ bool readCatalog(const QDir &dir, DatasetFormat format, Catalog &catalog, QStrin
     QStringList unique;
     for (const auto &name : catalog.names) {
         if (name.isEmpty() || unique.contains(name, Qt::CaseInsensitive)) {
-            *error = QStringLiteral("输出文件夹中已有空白或重复的类别名称。");
+            *error = L::tr("The output folder contains empty or duplicate class names.");
             return false;
         }
         unique.append(name);

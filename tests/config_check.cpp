@@ -251,6 +251,7 @@ void FolderCheck::aiConfigPrefetch()
     QVERIFY(list->item(0)->text().contains(QStringLiteral("已确认")));
 
     bool added = false;
+    bool modelSet = false;
     bool enabled = false;
     auto *config = window.findChild<QPushButton *>("visionSettings");
     QCOMPARE(config->text(), QStringLiteral("AI 配置"));
@@ -270,11 +271,10 @@ void FolderCheck::aiConfigPrefetch()
                 auto *model = editor->findChild<QLineEdit *>("visionModel");
                 auto *key = editor->findChild<QLineEdit *>("visionKey");
                 auto *actions = editor->findChild<QDialogButtonBox *>();
-                if (provider && name && url && model && key && actions && key->echoMode() == QLineEdit::Password) {
+                if (provider && name && url && !model && key && actions && key->echoMode() == QLineEdit::Password) {
                     provider->setCurrentIndex(provider->findData(static_cast<int>(VisionProvider::Compatible)));
                     name->setText(QStringLiteral("自建 Qwen"));
                     url->setText(second.url());
-                    model->setText("second-model");
                     key->setText("second-test-key");
                     actions->button(QDialogButtonBox::Save)->click();
                     added = editor->result() == QDialog::Accepted;
@@ -283,6 +283,25 @@ void FolderCheck::aiConfigPrefetch()
                     editor->reject();
             });
             add->click();
+            auto *setModel = dialog->findChild<QPushButton *>("aiProfileSetModel");
+            if (added && setModel && !dialog->findChild<QPushButton *>("aiProfileEnable")) {
+                QTimer::singleShot(0, dialog, [&] {
+                    auto *editor = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                    if (!editor || editor == dialog)
+                        return;
+                    auto *model = editor->findChild<QLineEdit *>("visionModel");
+                    auto *key = editor->findChild<QLineEdit *>("visionKey");
+                    auto *actions = editor->findChild<QDialogButtonBox *>();
+                    if (model && model->text().isEmpty() && key && key->text().isEmpty() && actions) {
+                        model->setText("second-model");
+                        actions->button(QDialogButtonBox::Save)->click();
+                        modelSet = editor->result() == QDialog::Accepted;
+                    }
+                    if (!modelSet)
+                        editor->reject();
+                });
+                setModel->click();
+            }
             auto *enable = dialog->findChild<QPushButton *>("aiProfileEnable");
             auto *active = dialog->findChild<QLabel *>("aiProfileActive");
             if (added && active && active->parentWidget()->findChild<QLabel *>("aiProfileName")->text() == "Folder fixture"
@@ -296,7 +315,7 @@ void FolderCheck::aiConfigPrefetch()
         dialog->reject();
     });
     config->click();
-    QVERIFY(added && enabled);
+    QVERIFY(added && modelSet && enabled);
     QTRY_COMPARE(second.images(), (QList<int>{2}));
     QCOMPARE(second.requests().front().model, QStringLiteral("second-model"));
     QCOMPARE(second.requests().front().authorization, "Bearer second-test-key");

@@ -1,0 +1,197 @@
+#include "canvas.h"
+
+#include <QApplication>
+#include <QContextMenuEvent>
+#include <QLineF>
+#include <QMouseEvent>
+#include <QWheelEvent>
+
+#include <cmath>
+
+bool Canvas::onImage(const QPointF &screen) const
+{
+    return !image_.isNull() && QRectF(rect()).contains(screen)
+        && screenRect(QRectF(QPointF(), QSizeF(image_.size()))).contains(screen);
+}
+
+void Canvas::updateCursor(const QPointF &screen)
+{
+    Qt::CursorShape shape = Qt::ArrowCursor;
+    if (drag_ == Drag::Pan) {
+        shape = Qt::ClosedHandCursor;
+    } else if (drag_ == Drag::Move
+               || (moveReady_ && onImage(screen) && visible(selected_)
+                   && boxes_[selected_].bounds.contains(imagePoint(screen)))) {
+        shape = Qt::SizeAllCursor;
+    } else if (onImage(screen)) {
+        shape = Qt::CrossCursor;
+    }
+    if (cursor().shape() != shape)
+        setCursor(shape);
+}
+
+void Canvas::moveSelected()
+{
+    if (!visible(selected_))
+        return;
+    moveReady_ = true;
+    setFocus();
+    updateCursor(mapFromGlobal(QCursor::pos()));
+    update();
+}
+
+bool Canvas::cancelGesture()
+{
+    if (drag_ == Drag::None && !moveReady_)
+        return false;
+    drag_ = Drag::None;
+    moveReady_ = false;
+    preview_ = {};
+    updateCursor(mapFromGlobal(QCursor::pos()));
+    update();
+    return true;
+}
+
+void Canvas::enterEvent(QEnterEvent *event)
+{
+    QWidget::enterEvent(event);
+    updateCursor(event->position());
+}
+
+void Canvas::leaveEvent(QEvent *event)
+{
+    QWidget::leaveEvent(event);
+    updateCursor(QPointF(-1, -1));
+}
+
+bool Canvas::startResize(const QPointF &screen)
+{
+    if (!visible(selected_))
+        return false;
+    const auto &bounds = boxes_[selected_].bounds;
+    const auto vertices = corners(bounds);
+    const auto handles = corners(screenRect(bounds));
+    for (int i = 0; i < 4; ++i) {
+        if (QLineF(handles[i], screen).length() <= 8) {
+            anchor_ = vertices[(i + 2) % 4];
+            preview_ = source_ = bounds;
+            drag_ = Drag::Resize;
+            return true;
+        }
+    }
+    return false;
+}
+
+void Canvas::mousePressEvent(QMouseEvent *event)
+{
+    if (image_.isNull() || drag_ != Drag::None)
+        return;
+    const auto screen = event->position();
+    if (event->button() == Qt::MiddleButton) {
+        drag_ = Drag::Pan;
+        start_ = screen - pan_;
+        updateCursor(screen);
+        return;
+    }
+    if (event->button() != Qt::LeftButton || !onImage(screen))
+        return;
+
+    setFocus();
+    start_ = clamp(imagePoint(screen));
+    const bool moving = moveReady_ && visible(selected_) && boxes_[selected_].bounds.contains(start_);
+    moveReady_ = false;
+    if (moving) {
+        preview_ = source_ = boxes_[selected_].bounds;
+        drag_ = Drag::Move;
+    } else if (!startResize(screen)) {
+        preview_ = QRectF(start_, start_);
+        drag_ = Drag::Draw;
+    }
+    updateCursor(screen);
+    update();
+}
+
+void Canvas::mouseMoveEvent(QMouseEvent *event)
+{
+    const auto screen = event->position();
+    updateCursor(screen);
+    const auto point = imagePoint(screen);
+    switch (drag_) {
+    case Drag::None:
+        return;
+    case Drag::Pan:
+        pan_ = screen - start_;
+        break;
+    case Drag::Draw:
+        preview_ = QRectF(start_, clamp(point)).normalized();
+        break;
+    case Drag::Resize:
+        preview_ = QRectF(anchor_, clamp(point)).normalized();
+        break;
+    case Drag::Move: {
+        const auto moved = source_.translated(point - start_);
+        preview_.moveTopLeft({qBound(0.0, moved.left(), image_.width() - source_.width()),
+                              qBound(0.0, moved.top(), image_.height() - source_.height())});
+        break;
+    }
+    }
+    update();
+}
+
+void Canvas::mouseReleaseEvent(QMouseEvent *event)
+{
+    const auto screen = event->position();
+    if (drag_ == Drag::Pan && event->button() == Qt::MiddleButton) {
+        drag_ = Drag::None;
+        updateCursor(screen);
+        return;
+    }
+    if (event->button() != Qt::LeftButton || drag_ == Drag::None || drag_ == Drag::Pan)
+        return;
+
+    mouseMoveEvent(event);
+    const auto completed = drag_;
+    const auto bounds = preview_;
+    drag_ = Drag::None;
+    preview_ = {};
+    updateCursor(screen);
+    update();
+    const bool valid = bounds.width() >= 1 && bounds.height() >= 1;
+    if (completed == Drag::Draw) {
+        const auto pixels = screenRect(bounds);
+        if ((screen - (origin() + start_ * scale())).manhattanLength() < QApplication::startDragDistance()) {
+            emit selected(hit(start_));
+        } else if (valid && pixels.width() >= 4 && pixels.height() >= 4) {
+            emit boxDrawn(bounds);
+        }
+    } else if (valid && bounds != source_) {
+        emit boxMoved(selected_, bounds);
+    }
+}
+
+void Canvas::wheelEvent(QWheelEvent *event)
+{
+    if (image_.isNull() || drag_ != Drag::None)
+        return;
+    const auto screen = event->position();
+    const QPointF anchor = imagePoint(screen);
+    zoom_ = qBound(0.3, zoom_ * std::pow(1.2, event->angleDelta().y() / 120.0), 20.0);
+    pan_ += screen - (origin() + anchor * scale());
+    event->accept();
+    updateCursor(screen);
+    update();
+}
+
+void Canvas::contextMenuEvent(QContextMenuEvent *event)
+{
+    const bool keyboard = event->reason() == QContextMenuEvent::Keyboard;
+    const int index = keyboard ? selected_ : hit(imagePoint(event->pos()));
+    if (drag_ != Drag::None || !visible(index)) {
+        event->ignore();
+        return;
+    }
+    setFocus(Qt::PopupFocusReason);
+    const auto pos = keyboard ? mapToGlobal(screenRect(boxes_[index].bounds).center().toPoint()) : event->globalPos();
+    emit editRequested(index, pos);
+    event->accept();
+}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QString>
 #include <QVector>
 
@@ -33,6 +34,9 @@ public:
     static QString defaultPath();
     const QString &error() const { return error_; }
     const QString &activeId() const { return active_; }
+    QString language() const;
+    bool welcomeShown() const;
+    QString saveUi(const QString &language, bool welcomeShown);
     const StoredProfile *find(const QString &id) const;
     QVector<VisionProfile> list() const;
     QByteArray key(const StoredProfile &entry) const;
@@ -43,11 +47,13 @@ public:
 private:
     bool read(const QByteArray &data);
     QString write(const QVector<StoredProfile> &profiles, const QString &active);
+    QString write(const QJsonObject &root);
     QString fileError(const QString &message) const;
 
     QString path_;
     QString error_;
     QByteArray disk_;
+    QJsonObject root_;
     QVector<StoredProfile> profiles_;
     QString active_;
     bool existing_ = false;

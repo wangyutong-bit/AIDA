@@ -1,5 +1,7 @@
 #include "vision_profiles.h"
 
+#include "language.h"
+
 #include "protocol.h"
 #include "vision_legacy.h"
 
@@ -56,11 +58,11 @@ bool VisionProfiles::read(const QByteArray &data)
     const auto array = root.value(QStringLiteral("profiles"));
     const auto active = root.value(QStringLiteral("activeProfileId"));
     if (parse.error != QJsonParseError::NoError) {
-        error_ = fileError(QStringLiteral("JSON 无法读取（字节 %1）：%2").arg(parse.offset).arg(parse.errorString()));
+        error_ = fileError(L::tr("Could not read JSON at byte %1. %2").arg(parse.offset).arg(parse.errorString()));
         return false;
     }
 
-    error_ = fileError(QStringLiteral("配置字段无效，请检查 profiles 和 activeProfileId。"));
+    error_ = fileError(L::tr("Invalid configuration fields. Check profiles and activeProfileId."));
     if (!array.isArray() || !active.isString())
         return false;
     QSet<QString> ids;
@@ -88,6 +90,7 @@ bool VisionProfiles::read(const QByteArray &data)
         return false;
     active_ = active.toString();
     profiles_ = entries;
+    root_ = root;
     error_.clear();
     return true;
 }
@@ -99,31 +102,6 @@ QString VisionProfiles::fileError(const QString &message) const
 
 QString VisionProfiles::write(const QVector<StoredProfile> &profiles, const QString &active)
 {
-    if (!readable_)
-        return error_;
-    const QFileInfo info(path_);
-    if (!info.dir().exists())
-        return fileError(QStringLiteral("配置目录不存在或无法访问。"));
-    QLockFile lock(path_ + QStringLiteral(".lock"));
-    if (!lock.tryLock(0)) {
-        return fileError(lock.error() == QLockFile::LockFailedError
-            ? QStringLiteral("配置文件正被另一个 AIDA 实例写入，请稍后重试。")
-            : QStringLiteral("无法写入配置目录，请检查路径和写入权限。"));
-    }
-
-    if ((info.exists() || info.isSymLink()) != existing_)
-        return fileError(QStringLiteral("配置文件已变更，请重启 AIDA 后再保存。"));
-    if (existing_) {
-        QFile old(path_);
-        if (!old.open(QIODevice::ReadOnly))
-            return fileError(old.errorString());
-        const auto contents = old.readAll();
-        if (old.error() != QFileDevice::NoError)
-            return fileError(old.errorString());
-        if (contents != disk_)
-            return fileError(QStringLiteral("配置文件已变更，请重启 AIDA 后再保存。"));
-    }
-
     QJsonArray array;
     for (const auto &entry : profiles) {
         const auto &profile = entry.profile;
@@ -134,7 +112,65 @@ QString VisionProfiles::write(const QVector<StoredProfile> &profiles, const QStr
             item.insert(QStringLiteral("keyDpapi"), QString::fromLatin1(entry.encryptedKey.toBase64()));
         array.append(item);
     }
-    const QJsonObject root{{QStringLiteral("activeProfileId"), active}, {QStringLiteral("profiles"), array}};
+    auto root = root_;
+    root.insert(QStringLiteral("activeProfileId"), active);
+    root.insert(QStringLiteral("profiles"), array);
+    if (root_.isEmpty())
+        root_ = root;
+    const auto error = write(root);
+    if (error.isEmpty()) {
+        profiles_ = profiles;
+        active_ = active;
+    }
+    return error;
+}
+
+QString VisionProfiles::language() const
+{
+    return root_.value(QStringLiteral("language")).toString() == QStringLiteral("zh_CN")
+        ? QStringLiteral("zh_CN") : QStringLiteral("en");
+}
+
+bool VisionProfiles::welcomeShown() const
+{
+    return root_.value(QStringLiteral("welcomeShown")).toBool();
+}
+
+QString VisionProfiles::saveUi(const QString &language, bool welcomeShown)
+{
+    auto root = root_;
+    root.insert(QStringLiteral("language"), language);
+    root.insert(QStringLiteral("welcomeShown"), welcomeShown);
+    return write(root);
+}
+
+QString VisionProfiles::write(const QJsonObject &root)
+{
+    if (!readable_)
+        return error_;
+    const QFileInfo info(path_);
+    if (!info.dir().exists())
+        return fileError(L::tr("The configuration directory does not exist or cannot be accessed."));
+    QLockFile lock(path_ + QStringLiteral(".lock"));
+    if (!lock.tryLock(0)) {
+        return fileError(lock.error() == QLockFile::LockFailedError
+            ? L::tr("Another AIDA instance is writing the configuration. Try again in a moment.")
+            : L::tr("Could not write to the configuration directory. Check its path and permissions."));
+    }
+
+    if ((info.exists() || info.isSymLink()) != existing_)
+        return fileError(L::tr("The configuration file has changed. Restart AIDA before saving again."));
+    if (existing_) {
+        QFile old(path_);
+        if (!old.open(QIODevice::ReadOnly))
+            return fileError(old.errorString());
+        const auto contents = old.readAll();
+        if (old.error() != QFileDevice::NoError)
+            return fileError(old.errorString());
+        if (contents != disk_)
+            return fileError(L::tr("The configuration file has changed. Restart AIDA before saving again."));
+    }
+
     const auto data = QJsonDocument(root).toJson(QJsonDocument::Indented);
     QSaveFile file(path_);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
@@ -142,8 +178,7 @@ QString VisionProfiles::write(const QVector<StoredProfile> &profiles, const QStr
 
     disk_ = data;
     existing_ = true;
-    profiles_ = profiles;
-    active_ = active;
+    root_ = root;
     error_.clear();
     return {};
 }
@@ -183,16 +218,18 @@ QString VisionProfiles::save(VisionProfile profile, const QString &password)
     profile.config.address = profile.config.address.trimmed();
     profile.config.model = profile.config.model.trimmed();
     if (profile.name.isEmpty())
-        return QStringLiteral("请填写配置名称。");
-    if (profile.config.model.isEmpty())
-        return QStringLiteral("请填写模型 ID。");
+        return L::tr("Enter a profile name.");
+    const bool mayOmitModel = profile.config.provider == VisionProvider::Compatible
+        && (profile.id.isEmpty() || profile.id != active_);
+    if (profile.config.model.isEmpty() && !mayOmitModel)
+        return L::tr("Enter a model ID.");
     const auto provider = static_cast<int>(profile.config.provider);
     if (provider < 0 || provider >= providers.size() || Protocol::url(profile.config).isEmpty())
-        return QStringLiteral("请填写有效的接口 URL 和模型 ID。");
+        return L::tr("Enter a valid endpoint URL and model ID.");
 
     const StoredProfile *previous = find(profile.id);
     if (!profile.id.isEmpty() && !previous)
-        return QStringLiteral("找不到这套配置。");
+        return L::tr("Could not find this profile.");
     const bool sameEndpoint = previous && previous->profile.config.provider == profile.config.provider
         && previous->profile.config.address == profile.config.address;
     if (profile.id.isEmpty())
@@ -201,17 +238,17 @@ QString VisionProfiles::save(VisionProfile profile, const QString &password)
     const auto input = password.trimmed();
     if (input.isEmpty()) {
         if (!sameEndpoint || key(*previous).isEmpty())
-            return QStringLiteral("请填写此接口的 API Key。");
+            return L::tr("Enter an API key for this endpoint.");
         entry.encryptedKey = previous->encryptedKey;
         entry.sessionKey = previous->sessionKey;
     } else {
         const auto key = input.toLatin1();
         if (QString::fromLatin1(key) != input || !VisionKeys::valid(key))
-            return QStringLiteral("API Key 包含无效字符。");
+            return L::tr("The API key contains invalid characters.");
 #ifdef Q_OS_WIN
         entry.encryptedKey = VisionKeys::seal(profile, key);
         if (entry.encryptedKey.isEmpty())
-            return fileError(QStringLiteral("Windows 无法加密 API Key。"));
+            return fileError(L::tr("Windows could not encrypt the API key."));
 #else
         entry.sessionKey = key;
 #endif
@@ -231,11 +268,11 @@ QString VisionProfiles::activate(const QString &id)
         return error_;
     const auto *entry = find(id);
     if (!entry)
-        return QStringLiteral("找不到这套配置。");
+        return L::tr("Could not find this profile.");
     if (entry->profile.config.model.isEmpty() || Protocol::url(entry->profile.config).isEmpty())
-        return QStringLiteral("请先编辑这套配置的接口 URL 和模型 ID。");
+        return L::tr("Edit the endpoint URL and model ID for this profile first.");
     if (key(*entry).isEmpty())
-        return QStringLiteral("请先为这套配置填写 API Key。");
+        return L::tr("Enter an API key for this profile first.");
     return active_ == id ? QString{} : write(profiles_, id);
 }
 
@@ -245,7 +282,7 @@ QString VisionProfiles::remove(const QString &id)
         return error_;
     const auto *entry = find(id);
     if (!entry)
-        return QStringLiteral("找不到这套配置。");
+        return L::tr("Could not find this profile.");
     auto profiles = profiles_;
     profiles.removeAt(entry - profiles_.constData());
     return write(profiles, active_ == id ? QString{} : active_);

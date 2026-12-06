@@ -97,6 +97,13 @@ void MockVision::reply(int request, const QJsonArray &boxes)
     send(request, "200 OK", QJsonDocument(QJsonObject{{"objects", boxes}}).toJson(QJsonDocument::Compact));
 }
 
+void MockVision::replyContent(int request, const QString &content)
+{
+    const QJsonObject choice{{"message", QJsonObject{{"content", content}}}};
+    const QJsonObject response{{"choices", QJsonArray{choice}}};
+    send(request, "200 OK", QJsonDocument(response).toJson(QJsonDocument::Compact));
+}
+
 void MockVision::fail(int request)
 {
     send(request, "500 Error", R"({"error":{"message":"fixture failure"}})");

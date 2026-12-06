@@ -1,4 +1,6 @@
 #include "dataset.h"
+
+#include "language.h"
 #include "dataset_rows.h"
 
 #include <QDir>
@@ -17,7 +19,7 @@ bool writeFile(const QString &path, const QByteArray &content, QString *error)
     QFile file(path);
     if (file.open(QIODevice::WriteOnly) && file.write(content) == content.size() && file.flush())
         return true;
-    *error = QStringLiteral("无法写入 %1。%2").arg(QFileInfo(path).fileName(), file.errorString());
+    *error = L::tr("Could not write %1. %2").arg(QFileInfo(path).fileName(), file.errorString());
     return false;
 }
 
@@ -43,7 +45,7 @@ bool Bundle::start(QString *error)
 {
     if (directory_.mkdir(QStringLiteral("images")) && (!yolo_ || directory_.mkdir(QStringLiteral("labels"))))
         return true;
-    *error = QStringLiteral("无法创建图像或标签目录。");
+    *error = L::tr("Could not create the image or label directory.");
     return false;
 }
 
@@ -55,7 +57,7 @@ bool Bundle::add(const QString &name, const QImage &image, const QVector<Annotat
     names_.insert(base.toCaseFolded());
     const auto imageFile = QStringLiteral("images/%1.png").arg(base);
     if (!image.save(directory_.filePath(imageFile), "PNG")) {
-        *error = QStringLiteral("无法保存导出图像 %1。").arg(base);
+        *error = L::tr("Could not save exported image %1.").arg(base);
         return false;
     }
 
@@ -88,7 +90,7 @@ bool publish(const QString &destination, const QStringList &classes, DatasetForm
     const QFileInfo output(destination);
     QDir parent(output.absolutePath());
     if (output.exists() || !parent.exists() || output.fileName().isEmpty()) {
-        *error = QStringLiteral("请选择一个尚不存在的导出目录，其上级目录必须存在。");
+        *error = L::tr("Choose a new export directory with an existing parent directory.");
         return false;
     }
     QTemporaryDir staging(parent.filePath(QStringLiteral(".aida-export-XXXXXX")));
@@ -100,7 +102,7 @@ bool publish(const QString &destination, const QStringList &classes, DatasetForm
     if (!bundle.start(error) || !writeImages(bundle) || !bundle.finish(error))
         return false;
     if (!parent.rename(QFileInfo(staging.path()).fileName(), output.fileName())) {
-        *error = QStringLiteral("无法创建导出目录，目标名称可能已被占用。");
+        *error = L::tr("Could not create the export directory. The name may already be in use.");
         return false;
     }
     staging.setAutoRemove(false);
@@ -125,7 +127,7 @@ bool makeRows(const QImage &image, const QVector<Annotation> &boxes, const QStri
         const int category = classes.indexOf(box.label);
         const QRectF rect = box.bounds.intersected(imageArea);
         if (!box.approved || category < 0 || rect.isEmpty()) {
-            *error = QStringLiteral("保存前请确认所有标注及其类别。");
+            *error = L::tr("Confirm all annotations and their classes before saving.");
             return false;
         }
         if (objects) {
@@ -171,7 +173,7 @@ bool exportDataset(const QString &destination, const QVector<DatasetImage> &imag
             const QFileInfo file(entry.path);
             const auto image = readImage(entry.path, error);
             if (image.isNull()) {
-                *error = QStringLiteral("无法读取 %1。%2").arg(file.fileName(), *error);
+                *error = L::tr("Could not read %1. %2").arg(file.fileName(), *error);
                 return false;
             }
             if (!bundle.add(file.completeBaseName(), image, entry.boxes, error))

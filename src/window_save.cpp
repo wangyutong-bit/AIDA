@@ -1,5 +1,7 @@
 #include "window.h"
 
+#include "language.h"
+
 #include "ui.h"
 
 Folder::State Window::visionState() const
@@ -29,7 +31,7 @@ bool Window::writeCurrent()
 
     QString error;
     if (!output_.save(imagePath_, image_, doc().boxes(), &error)) {
-        Ui::notify(this, QMessageBox::Warning, QStringLiteral("保存失败"), error);
+        Ui::notify(this, QMessageBox::Warning, L::tr("Save Failed"), error);
         return false;
     }
     doc().saved();

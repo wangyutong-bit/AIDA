@@ -23,6 +23,10 @@ private slots:
     void aiConfigMigration();
     void aiConfigErrors();
     void aiConfigPrefetch();
+    void welcome();
+    void languageDuringReview();
+    void nestedBoxes();
+    void canvasGestures();
 
 private:
     bool setup(MockVision &server);

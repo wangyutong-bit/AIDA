@@ -98,12 +98,41 @@ protected:
 
 }
 
-DropMenu::DropMenu(QWidget *parent) : QMenu(parent) { framePopup(this); }
+DropMenu::DropMenu(QWidget *parent) : QMenu(parent)
+{
+    framePopup(this);
+    setProperty("aidaMenu", true);
+    setAttribute(Qt::WA_TranslucentBackground);
+}
+
+void DropMenu::paintEvent(QPaintEvent *event)
+{
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QColor("#d7d8e4"));
+        painter.setBrush(Qt::white);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 11, 11);
+    }
+    QMenu::paintEvent(event);
+}
 
 void DropMenu::showEvent(QShowEvent *event)
 {
     QMenu::showEvent(event);
-    clipCorners(this);
+    const auto *button = qobject_cast<const QPushButton *>(parentWidget());
+    if (!button || button->menu() != this)
+        return;
+    const auto screen = button->screen()->availableGeometry();
+    if (height() > screen.height() || width() > screen.width())
+        return;
+    constexpr int gap = 5;
+    const auto origin = button->mapToGlobal(QPoint{});
+    const int below = origin.y() + button->height() + gap;
+    const int above = origin.y() - height() - gap;
+    const int x = qBound(screen.left(), origin.x(), screen.right() - width() + 1);
+    const int y = below + height() - 1 <= screen.bottom() ? below : above;
+    move(x, qMax(screen.top(), y));
 }
 
 Combo::Combo(QWidget *parent)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dataset.h"
+#include "language.h"
 #include "session.h"
 
 class Folder {
@@ -11,7 +12,7 @@ public:
         QString path;
         Session session;
         State state = State::Idle;
-        QString error;
+        Notice error;
         QString details;
         QVector<QRectF> edits;
     };
@@ -39,7 +40,7 @@ public:
     const QString &start(int index);
     void cancel();
     void complete(const QVector<Annotation> &boxes);
-    void fail(const QString &error, const QString &details);
+    void fail(const Notice &error, const QString &details);
 
 private:
     QStringList classes_;

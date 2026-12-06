@@ -1,5 +1,7 @@
 #include "vision.h"
 
+#include "language.h"
+
 #include "crops.h"
 #include "protocol.h"
 
@@ -64,12 +66,12 @@ void VisionClient::sendImage(const VisionInput &input, const QString &instructio
 {
     cancel();
     if (!configured()) {
-        emit failed(QStringLiteral("请先设置 AI 配置。"));
+        emit failed({QT_TRANSLATE_NOOP("L", "Set up an AI profile first."), {}});
         return;
     }
     const bool suggestion = instruction.isEmpty();
     if (input.jpeg.isEmpty()) {
-        emit failed(QStringLiteral("无法编码模型输入图像。"));
+        emit failed({QT_TRANSLATE_NOOP("L", "Could not encode the image for the model."), {}});
         return;
     }
 
@@ -95,8 +97,9 @@ void VisionClient::sendImage(const VisionInput &input, const QString &instructio
     const QString locate = rules + QStringLiteral(
         "Return %1 = [%2]. "
         "Use integer coordinates normalized to %3 relative to the full image. "
-        "Output only JSON in the form {\"objects\":[{\"label\":\"bicycle\",\"%1\":[10,20,200,300]}]}. "
-        "This is a format example. "
+        "Return a raw JSON object without Markdown fences or explanations. "
+        "Use this schema: {\"objects\":[{\"label\":\"bicycle\",\"%1\":[10,20,200,300]}]}. "
+        "This is a format example. Put label and %1 directly on each item; never use the class name as a key. "
         "Use an empty objects array if no instance matches.\nInstruction: %4").arg(field, order, coordinateRange, instruction);
     post(Protocol::body(config_, suggestion ? description : locate, input.jpeg, suggestion),
          [this, suggestion, image, yFirst, classes, size = input.size](const Response &response) {
@@ -106,8 +109,9 @@ void VisionClient::sendImage(const VisionInput &input, const QString &instructio
         }
         const auto entries = Protocol::items(response.text, suggestion);
         if (!entries.isArray()) {
-            emit failed(suggestion ? QStringLiteral("模型响应中没有可读的对象列表。")
-                                   : QStringLiteral("模型响应中没有可读的候选框 JSON。"), response.details);
+            emit failed({suggestion ? QT_TRANSLATE_NOOP("L", "The model response does not contain a readable object list.")
+                                    : QT_TRANSLATE_NOOP("L", "The model response does not contain readable box JSON."), {}},
+                        response.details);
             return;
         }
 
@@ -128,7 +132,8 @@ void VisionClient::sendImage(const VisionInput &input, const QString &instructio
                     box.label = *match;
                 }
                 if (!box.bounds.isValid()) {
-                    emit failed(QStringLiteral("候选框坐标无效。"), response.details);
+                    emit failed({QT_TRANSLATE_NOOP("L", "The suggested boxes have invalid coordinates."), {}},
+                                response.details);
                     return;
                 }
                 boxes.append(box);
@@ -153,7 +158,7 @@ void VisionClient::sendImage(const VisionInput &input, const QString &instructio
                     labels.append(label);
             }
             if (labels.isEmpty() && !names.isEmpty()) {
-                emit failed(QStringLiteral("无法将模型返回的类别转换成英文。"), details);
+                emit failed({QT_TRANSLATE_NOOP("L", "Could not convert the model’s labels to English."), {}}, details);
                 return;
             }
             emit suggestionsReady(labels);
@@ -275,7 +280,7 @@ void VisionClient::post(const QJsonObject &body, std::function<void(const Respon
             if (detail.isEmpty())
                 detail = status ? QStringLiteral("HTTP %1").arg(status) : reply->errorString();
             detail.replace(QString::fromLatin1(key), QStringLiteral("••••"));
-            finish({{}, QStringLiteral("%1 请求失败。%2").arg(providerName(provider), detail.simplified().left(240)), {}});
+            finish({{}, {QT_TRANSLATE_NOOP("L", "AI request failed. %1"), {detail.simplified().left(240)}}, {}});
             return;
         }
         const auto completion = document.isArray()
@@ -285,6 +290,8 @@ void VisionClient::post(const QJsonObject &body, std::function<void(const Respon
             details = QString::fromUtf8(raw).trimmed();
         details.replace(QString::fromLatin1(key), QStringLiteral("••••"));
         details = details.left(2000);
-        finish({completion.text, completion.truncated ? QStringLiteral("模型输出达到长度上限。") : QString{}, details});
+        const Notice error = completion.truncated
+            ? Notice{QT_TRANSLATE_NOOP("L", "The model reached its output limit."), {}} : Notice{};
+        finish({completion.text, error, details});
     });
 }

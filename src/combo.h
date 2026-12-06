@@ -28,6 +28,7 @@ public:
     explicit DropMenu(QWidget *parent);
 
 protected:
+    void paintEvent(QPaintEvent *event) override;
     void showEvent(QShowEvent *event) override;
 };
 

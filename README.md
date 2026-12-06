@@ -24,7 +24,7 @@
 
 ## Quick Start
 
-1. Open **AI 配置** (AI Configuration). Use **＋ 新建** to save a profile, then click **启用** to make it active. Detection sends images to the active profile's endpoint.
+1. To use AI detection, open **AI Settings**, save a profile with **＋ New**, and click **Enable**. Detection sends images to the active profile's endpoint. Use the language menu beside **AI Settings** to switch between English and 简体中文.
 2. From the **Open** menu, choose a single image or an image folder, then select an output directory and format (YOLO or COCO). When starting a new folder task, enter one English class name per line, such as `person` or `traffic light`.
 3. Review the candidate boxes. In single-image mode, you can also enter a prompt (e.g., `"annotate all people"` or a Chinese instruction) and click **Generate Boxes**. Failed requests can be retried, and while waiting you can choose **Switch to Manual Review**. Images with zero candidate boxes still require clicking **Confirm Empty Image**.
 4. Click **Save** or press `Ctrl+S`. Folder mode automatically advances to the next image after saving. Reopening the same task loads existing progress from the output directory.
@@ -33,8 +33,10 @@
 | --- | --- |
 | Save current image | `Ctrl+S` |
 | Previous / Next image | `←` / `→` |
-| Enter box drawing mode | Press `B` on the canvas, or click **Draw Box** |
-| Cancel drawing | `Esc`, or click **Draw Box** again |
+| Draw a box | Left-drag directly on the image |
+| Cancel drawing | Press `Esc` during the drag |
+| Move a box | Right-click the box, choose **Move Box**, and drag it |
+| Resize a box | Select the box and drag one of its corners |
 | Edit selected box | Right-click a box on the canvas or an entry in the annotation list |
 
 When returning to a previously saved image, adding or deleting boxes updates the saved annotation directly. If you delete the last remaining box, you must confirm it as an empty image before the update is written. Class filtering affects only what is shown on the canvas and list; saving checks whether any pending boxes remain across the entire image.
@@ -43,7 +45,7 @@ When returning to a previously saved image, adding or deleting boxes updates the
 
 ## Build from Source
 
-Building on Windows requires Visual Studio with the **Desktop development with C++** workload, CMake 3.21+, and a Qt 6.5+ MSVC kit with the `Widgets`, `Network`, and `Concurrent` modules.
+Building on Windows requires Visual Studio with the **Desktop development with C++** workload, CMake 3.21+, and a Qt 6.5+ MSVC kit with `Widgets`, `Network`, `Concurrent`, `LinguistTools`, and the Qt translations package.
 
 Run the following PowerShell commands from the repository root, replacing `$aidaQt` with your local Qt kit path:
 
@@ -78,6 +80,8 @@ ctest --test-dir build -C Release --output-on-failure
 | Custom (OpenAI-compatible) | Configured in profile | Configured in profile |
 
 All provider URLs are editable. Custom endpoints accept either a base URL (e.g., `https://example.com/v1`) or a full completions endpoint URL, and must support `image_url` messages with Base64 data URLs. Cloud endpoints require HTTPS; loopback addresses also support HTTP.
+
+Built-in providers use their preset model when you create a profile. For a custom endpoint, save the profile, use **Set Model** to enter its model ID, and then enable it.
 
 Custom endpoints can return JSON in the Chat Completions response content using the following schema, where `bbox_2d` follows `[x_min, y_min, x_max, y_max]` normalized to `0–1000` relative to the full image:
 

@@ -1,5 +1,7 @@
 #include "vision_legacy.h"
 
+#include "language.h"
+
 #include "protocol.h"
 
 #include <QRegularExpression>
@@ -74,10 +76,10 @@ QString defaultAddress(VisionProvider provider)
 QString providerName(VisionProvider provider)
 {
     switch (provider) {
-    case VisionProvider::DashScope: return QStringLiteral("阿里云百炼");
+    case VisionProvider::DashScope: return L::tr("Alibaba Cloud Bailian");
     case VisionProvider::OpenAI: return QStringLiteral("OpenAI");
     case VisionProvider::Gemini: return QStringLiteral("Google Gemini");
-    case VisionProvider::Compatible: return QStringLiteral("自定义（OpenAI 兼容）");
+    case VisionProvider::Compatible: return L::tr("Custom (OpenAI-compatible)");
     }
     return {};
 }

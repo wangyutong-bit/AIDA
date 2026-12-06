@@ -107,7 +107,7 @@ void Folder::retry()
 {
     auto &frame = current();
     if (frame.state == State::Failed) {
-        frame.error.clear();
+        frame.error = {};
         frame.details.clear();
         frame.state = State::Idle;
     }
@@ -148,7 +148,7 @@ void Folder::complete(const QVector<Annotation> &boxes)
     job_ = -1;
 }
 
-void Folder::fail(const QString &error, const QString &details)
+void Folder::fail(const Notice &error, const QString &details)
 {
     auto &frame = frames_[job_];
     frame.state = State::Failed;

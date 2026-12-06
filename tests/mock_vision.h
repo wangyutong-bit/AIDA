@@ -24,6 +24,7 @@ public:
     QList<int> images() const;
     const QList<Request> &requests() const { return requests_; }
     void reply(int request, const QJsonArray &boxes);
+    void replyContent(int request, const QString &content);
     void fail(int request);
 
     static QColor color(int number);

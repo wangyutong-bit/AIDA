@@ -1,5 +1,7 @@
 #include "window.h"
 
+#include "language.h"
+
 #include "api_dialog.h"
 #include "canvas.h"
 #include "combo.h"
@@ -40,8 +42,8 @@ QIcon dot(const QColor &color)
 bool Window::discardChanges()
 {
     const bool dirty = folder_.active() ? folder_.dirty() : doc().dirty();
-    return !dirty || QMessageBox::question(this, QStringLiteral("未保存的标注"),
-        QStringLiteral("有标注修改尚未保存。放弃这些修改？"), QMessageBox::Discard | QMessageBox::Cancel,
+    return !dirty || QMessageBox::question(this, L::tr("Unsaved Annotations"),
+        L::tr("Some annotation changes are unsaved. Discard them?"), QMessageBox::Discard | QMessageBox::Cancel,
         QMessageBox::Cancel) == QMessageBox::Discard;
 }
 
@@ -95,7 +97,7 @@ void Window::run(VisionAction action)
 void Window::sendSingle(VisionAction action, const QString &instruction, const QString &category)
 {
     visionErrorButton_->hide();
-    visionError_.clear();
+    visionError_ = {};
     visionDetails_.clear();
     busy_ = true;
     singleState_ = Folder::State::Running;
@@ -132,10 +134,11 @@ void Window::syncChoices()
         changed = suggestions_->itemData(index + 1).toString() != labels[index];
     if (changed) {
         suggestions_->clear();
-        suggestions_->addItem(QStringLiteral("全部类别"), QString{});
+        suggestions_->addItem(QString{}, QString{});
         for (const auto &label : labels)
             suggestions_->addItem(dot(palette_.color(label)), label, label);
     }
+    suggestions_->setItemText(0, L::tr("All Classes"));
     suggestions_->setCurrentIndex(qMax(0, suggestions_->findData(doc().category())));
     suggestions_->setVisible(!labels.isEmpty());
 }
@@ -147,15 +150,15 @@ void Window::syncRun()
     QString status;
     switch (state) {
     case Folder::State::Idle:
-        status = vision_.configured() ? QStringLiteral("识别中") : QStringLiteral("等待 AI 配置");
+        status = vision_.configured() ? L::tr("Detecting…") : L::tr("Waiting for AI Settings");
         break;
-    case Folder::State::Running: status = QStringLiteral("识别中"); break;
-    case Folder::State::Ready: status = QStringLiteral("识别完成"); break;
-    case Folder::State::Empty: status = QStringLiteral("识别完成 · 0 个候选框"); break;
-    case Folder::State::Failed: status = QStringLiteral("识别失败"); break;
-    case Folder::State::Manual: status = QStringLiteral("手工审核"); break;
+    case Folder::State::Running: status = L::tr("Detecting…"); break;
+    case Folder::State::Ready: status = L::tr("Detection Complete"); break;
+    case Folder::State::Empty: status = L::tr("Detection Complete · 0 Suggestions"); break;
+    case Folder::State::Failed: status = L::tr("Detection Failed"); break;
+    case Folder::State::Manual: status = L::tr("Manual Review"); break;
     case Folder::State::Restored:
-        status = doc().emptyOk() ? QStringLiteral("已恢复 · 已确认空图") : QStringLiteral("已恢复标注");
+        status = doc().emptyOk() ? L::tr("Restored · Confirmed Empty") : L::tr("Annotations Restored");
         break;
     }
     visionStatus_->setText(status);
@@ -164,7 +167,7 @@ void Window::syncRun()
     const bool retry = state == Folder::State::Failed;
     const bool target = !prompt_->text().trimmed().isEmpty() || !doc().category().isEmpty();
     const bool generate = !folder_.active() && !image_.isNull() && target && !busy_;
-    generate_->setText(retry ? QStringLiteral("重试识别") : QStringLiteral("生成框"));
+    generate_->setText(retry ? L::tr("Retry Detection") : L::tr("Generate Boxes"));
     generate_->setVisible(!folder_.active() || retry);
     generate_->setEnabled((retry && vision_.configured()) || generate);
 }
@@ -179,7 +182,7 @@ void Window::refresh()
     next_->setVisible(batch);
     progress_->setVisible(batch);
     savedProgress_->setVisible(output_.active());
-    savedProgress_->setText(QStringLiteral("已保存 %1 / %2").arg(batch ? folder_.savedCount() : int(doc().isSaved()))
+    savedProgress_->setText(L::tr("Saved %1 / %2").arg(batch ? folder_.savedCount() : int(doc().isSaved()))
                             .arg(batch ? folder_.count() : 1));
     if (batch) {
         previous_->setEnabled(folder_.index() > 0);
@@ -202,8 +205,8 @@ void Window::refresh()
         colors.append(color);
         const bool named = !box.label.isEmpty();
         const QString row = named ? QStringLiteral("%1  %2  ·  %3").arg(i + 1).arg(
-            box.label, box.approved ? QStringLiteral("已确认") : QStringLiteral("待审核"))
-            : QStringLiteral("%1  ·  待命名").arg(i + 1);
+            box.label, box.approved ? L::tr("Confirmed") : L::tr("Pending"))
+            : L::tr("%1  ·  Unnamed").arg(i + 1);
         auto *item = new QListWidgetItem(dot(color), row, list_);
         item->setHidden(!doc().visible(i));
     }
@@ -211,22 +214,22 @@ void Window::refresh()
     const auto &category = doc().category();
     canvas_->setBoxes(boxes, colors, category, selected, palette_.color(category));
     const auto review = doc().review();
-    count_->setText(review.pending ? QStringLiteral("%1 待审").arg(review.pending) : QString::number(review.total));
+    count_->setText(review.pending ? L::tr("%1 Pending").arg(review.pending) : QString::number(review.total));
     const bool loaded = !image_.isNull();
-    draw_->setEnabled(loaded);
     scan_->setEnabled(loaded && !busy_);
     syncRun();
     const bool hasSelection = selected >= 0;
+    move_->setEnabled(hasSelection);
     rename_->setEnabled(hasSelection);
     remove_->setEnabled(hasSelection);
     approve_->setEnabled(hasSelection && !boxes.at(selected).approved && !boxes.at(selected).label.isEmpty());
     const bool empty = boxes.isEmpty();
     if (empty)
-        approveAll_->setText(QStringLiteral("确认空图"));
+        approveAll_->setText(L::tr("Confirm Empty Image"));
     else if (review.named != review.pending)
-        approveAll_->setText(QStringLiteral("确认已命名"));
+        approveAll_->setText(L::tr("Confirm Named Boxes"));
     else
-        approveAll_->setText(category.isEmpty() ? QStringLiteral("确认全部") : QStringLiteral("确认该类"));
+        approveAll_->setText(category.isEmpty() ? L::tr("Confirm All") : L::tr("Confirm This Class"));
     approveAll_->setVisible(loaded && (review.named > 0 || (empty && !waiting() && !doc().emptyOk())));
     save_->setEnabled(canSave());
 }
@@ -239,10 +242,14 @@ QString Window::pickLabel(const QString &title, const QString &initial)
         auto *form = new QFormLayout(&dialog);
         auto *choices = new Combo(&dialog);
         choices->setObjectName(QStringLiteral("boxClass"));
-        choices->setAccessibleName(QStringLiteral("类别名称"));
         choices->addItems(folder_.classes());
         choices->setCurrentIndex(qMax(0, choices->findText(initial)));
-        form->addRow(QStringLiteral("类别名称"), choices);
+        form->addRow(L::tr("Class Name"), choices);
+        Ui::onLanguage(&dialog, [form, choices] {
+            const auto name = L::tr("Class Name");
+            choices->setAccessibleName(name);
+            static_cast<QLabel *>(form->labelForField(choices))->setText(name);
+        });
         auto *actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
         form->addRow(actions);
         connect(actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -250,10 +257,10 @@ QString Window::pickLabel(const QString &title, const QString &initial)
         return dialog.exec() == QDialog::Accepted ? choices->currentText() : QString{};
     }
     bool accepted = false;
-    const auto label = QInputDialog::getText(this, title, QStringLiteral("类别名称"),
+    const auto label = QInputDialog::getText(this, title, L::tr("Class Name"),
                                             QLineEdit::Normal, initial, &accepted).simplified();
     if (accepted && !isEnglishCategory(label))
-        notify(this, QMessageBox::Warning, QStringLiteral("类别名称"), QStringLiteral("请输入英文类别名。"));
+        notify(this, QMessageBox::Warning, L::tr("Class Name"), L::tr("Enter an English class name."));
     return accepted && isEnglishCategory(label) ? label : QString{};
 }
 
@@ -264,7 +271,7 @@ void Window::editLabel()
         return;
     const auto revision = doc().boxRevision();
     const auto serial = imageSerial_;
-    const auto label = pickLabel(QStringLiteral("修改类别"), doc().boxes()[selected].label);
+    const auto label = pickLabel(L::tr("Change Class"), doc().boxes()[selected].label);
     if (label.isEmpty() || serial != imageSerial_ || doc().boxRevision() != revision)
         return;
     if (folder_.active())
@@ -278,7 +285,7 @@ void Window::addBox(const QRectF &bounds)
     const int selected = doc().selected();
     const QString initial = selected < 0 ? doc().category() : doc().boxes()[selected].label;
     const auto serial = imageSerial_;
-    const auto label = pickLabel(QStringLiteral("添加标注"), initial);
+    const auto label = pickLabel(L::tr("Add Annotation"), initial);
     if (label.isEmpty() || serial != imageSerial_)
         return;
     if (folder_.active())

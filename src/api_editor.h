@@ -23,7 +23,7 @@ private:
     Combo *provider_;
     QLineEdit *name_;
     QLineEdit *url_;
-    QLineEdit *model_;
+    QLineEdit *model_ = nullptr;
     QLineEdit *key_;
     QLabel *error_;
 };

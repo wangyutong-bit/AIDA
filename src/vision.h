@@ -1,6 +1,7 @@
 #pragma once
 
 #include "annotation.h"
+#include "language.h"
 #include "vision_profiles.h"
 
 #include <QNetworkAccessManager>
@@ -29,6 +30,9 @@ public:
     const VisionConfig &config() const { return config_; }
     const QString &activeProfileId() const { return profiles_.activeId(); }
     const QString &configError() const { return profiles_.error(); }
+    QString language() const { return profiles_.language(); }
+    bool welcomeShown() const { return profiles_.welcomeShown(); }
+    QString saveUi(const QString &language, bool welcomeShown) { return profiles_.saveUi(language, welcomeShown); }
     QVector<VisionProfile> profiles() const { return profiles_.list(); }
     bool hasKey(const QString &id) const;
     QString saveProfile(VisionProfile profile, const QString &apiKey);
@@ -44,12 +48,12 @@ signals:
     void profileChanged();
     void suggestionsReady(const QStringList &labels);
     void boxesReady(const QVector<Annotation> &boxes);
-    void failed(const QString &message, const QString &details = {});
+    void failed(const Notice &message, const QString &details = {});
 
 private:
     struct Response {
         QString text;
-        QString error;
+        Notice error;
         QString details;
     };
     void request(const QImage &image, const QString &instruction);

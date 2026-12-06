@@ -1,5 +1,7 @@
 #include "dataset_files.h"
 
+#include "language.h"
+
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -135,7 +137,7 @@ bool Output::restore(const QStringList &paths, SavedBoxes &saved, const std::ato
             const bool ok = yolo ? readYolo(label, catalog.names, image.size(), boxes)
                                  : readCoco(coco, name, catalog, image.size(), boxes);
             if (!ok) {
-                *error = QStringLiteral("无法恢复 %1 的标注。请检查 %2 的内容。")
+                *error = L::tr("Could not restore annotations for %1. Check the contents of %2.")
                     .arg(QFileInfo(source).fileName(), yolo ? labelName(stem) : QStringLiteral("annotations.json"));
                 return false;
             }

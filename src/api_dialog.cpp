@@ -1,5 +1,7 @@
 #include "api_dialog.h"
 
+#include "language.h"
+
 #include "api_editor.h"
 #include "combo.h"
 #include "ui.h"
@@ -7,12 +9,12 @@
 #include <QFrame>
 #include <QLabel>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QVBoxLayout>
 
 ApiDialog::ApiDialog(VisionClient &vision, QWidget *parent)
     : QDialog(parent), vision_(vision)
 {
-    setWindowTitle(QStringLiteral("AI 配置"));
     setObjectName(QStringLiteral("aiConfigList"));
     setMinimumSize(470, 300);
     resize(580, 360);
@@ -21,7 +23,7 @@ ApiDialog::ApiDialog(VisionClient &vision, QWidget *parent)
     layout->setContentsMargins(18, 16, 18, 16);
     auto *top = new QHBoxLayout;
     top->addStretch();
-    auto *add = Ui::button(QStringLiteral("＋ 新建"), top, "aiProfileNew");
+    auto *add = Ui::button({}, top, "aiProfileNew");
     layout->addLayout(top);
     connect(add, &QPushButton::clicked, this, [this] { edit(); });
 
@@ -36,7 +38,11 @@ ApiDialog::ApiDialog(VisionClient &vision, QWidget *parent)
     error_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(error_);
     error_->setVisible(!error_->text().isEmpty());
-    rebuild();
+    Ui::onLanguage(this, [this, add] {
+        setWindowTitle(L::tr("AI Settings"));
+        add->setText(L::tr("＋ New"));
+        rebuild();
+    });
 }
 
 QWidget *ApiDialog::row(const VisionProfile &profile)
@@ -49,27 +55,32 @@ QWidget *ApiDialog::row(const VisionProfile &profile)
     auto *labels = new QVBoxLayout;
     labels->setSpacing(3);
     auto *name = Ui::text(profile.name, "aiProfileName");
-    auto *model = Ui::text(QStringLiteral("%1  ·  %2").arg(providerName(profile.config.provider),
-                                                         profile.config.model), "aiProfileModel");
+    const auto provider = providerName(profile.config.provider);
+    const auto subtitle = profile.config.model.isEmpty()
+        ? provider : QStringLiteral("%1  ·  %2").arg(provider, profile.config.model);
+    auto *model = Ui::text(subtitle, "aiProfileModel");
     for (auto *label : {name, model}) {
         label->setToolTip(label->text());
         label->setWordWrap(true);
         labels->addWidget(label);
     }
     layout->addLayout(labels, 1);
-    if (profile.id == vision_.activeProfileId()) {
-        layout->addWidget(Ui::text(QStringLiteral("使用中"), "aiProfileActive"));
+    if (profile.config.model.isEmpty() && profile.id != vision_.activeProfileId()) {
+        auto *setModel = Ui::button(L::tr("Set Model"), layout, "aiProfileSetModel");
+        connect(setModel, &QPushButton::clicked, this, [this, profile] { edit(profile); });
+    } else if (profile.id == vision_.activeProfileId()) {
+        layout->addWidget(Ui::text(L::tr("In Use"), "aiProfileActive"));
     } else {
-        auto *enable = Ui::button(QStringLiteral("启用"), layout, "aiProfileEnable");
+        auto *enable = Ui::button(L::tr("Enable"), layout, "aiProfileEnable");
         connect(enable, &QPushButton::clicked, this, [this, id = profile.id] {
             finish(vision_.activateProfile(id));
         });
     }
     auto *more = Ui::button(QStringLiteral("…"), layout, "aiProfileMore");
-    more->setAccessibleName(QStringLiteral("管理 %1").arg(profile.name));
+    more->setAccessibleName(L::tr("Manage %1").arg(profile.name));
     auto *menu = new DropMenu(more);
-    menu->addAction(QStringLiteral("编辑"), this, [this, profile] { edit(profile); });
-    menu->addAction(QStringLiteral("删除"), this, [this, profile] { remove(profile); });
+    menu->addAction(L::tr("Edit"), this, [this, profile] { edit(profile); });
+    menu->addAction(L::tr("Delete"), this, [this, profile] { remove(profile); });
     connect(more, &QPushButton::clicked, menu, [more, menu] {
         menu->popup(more->mapToGlobal(QPoint(0, more->height() + 4)));
     });
@@ -78,6 +89,7 @@ QWidget *ApiDialog::row(const VisionProfile &profile)
 
 void ApiDialog::rebuild()
 {
+    const int scroll = scroll_->verticalScrollBar()->value();
     if (auto *old = scroll_->takeWidget()) {
         old->hide();
         old->deleteLater();
@@ -92,6 +104,7 @@ void ApiDialog::rebuild()
         layout->addWidget(row(profile));
     layout->addStretch();
     scroll_->setWidget(content);
+    scroll_->verticalScrollBar()->setValue(scroll);
 }
 
 void ApiDialog::edit(const VisionProfile &profile)
@@ -103,8 +116,8 @@ void ApiDialog::edit(const VisionProfile &profile)
 
 void ApiDialog::remove(const VisionProfile &profile)
 {
-    const auto answer = QMessageBox::question(this, QStringLiteral("删除配置"),
-        QStringLiteral("删除「%1」？").arg(profile.name), QMessageBox::Yes | QMessageBox::Cancel,
+    const auto answer = QMessageBox::question(this, L::tr("Delete Profile"),
+        L::tr("Delete “%1”?").arg(profile.name), QMessageBox::Yes | QMessageBox::Cancel,
         QMessageBox::Cancel);
     if (answer == QMessageBox::Yes)
         finish(vision_.removeProfile(profile.id));

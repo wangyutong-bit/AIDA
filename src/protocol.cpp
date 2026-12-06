@@ -28,6 +28,25 @@ QString contentText(const QJsonValue &content)
     return {};
 }
 
+bool hasCoordinates(const QJsonObject &object)
+{
+    return object.value("bbox_2d").isArray() || object.value("box_2d").isArray();
+}
+
+QJsonObject coordinatesFrom(const QJsonObject &item)
+{
+    if (hasCoordinates(item))
+        return item;
+    const auto label = item.value("label").toString().simplified();
+    if (label.isEmpty())
+        return {};
+    for (auto field = item.constBegin(); field != item.constEnd(); ++field) {
+        if (sameCategory(label, field.key().simplified()) && hasCoordinates(field.value().toObject()))
+            return field.value().toObject();
+    }
+    return {};
+}
+
 QJsonValue entriesFrom(const QString &text, bool suggestions)
 {
     const auto doc = QJsonDocument::fromJson(text.toUtf8());
@@ -41,7 +60,7 @@ QJsonValue entriesFrom(const QString &text, bool suggestions)
         if (object.value(field).isArray())
             return object.value(field);
     }
-    if (!suggestions && (object.value("bbox_2d").isArray() || object.value("box_2d").isArray()))
+    if (!suggestions && !coordinatesFrom(object).isEmpty())
         return QJsonArray{object};
     return {};
 }
@@ -244,8 +263,9 @@ QString Protocol::english(const QString &label)
 Annotation Protocol::box(const QJsonValue &value, const QSize &imageSize, bool preferYFirst)
 {
     const QJsonObject item = value.toObject();
-    const auto xy = item.value("bbox_2d");
-    const auto yx = item.value("box_2d");
+    const auto coordinates = coordinatesFrom(item);
+    const auto xy = coordinates.value("bbox_2d");
+    const auto yx = coordinates.value("box_2d");
     const bool yFirst = yx.isArray() && (preferYFirst || !xy.isArray());
     const auto coords = (yFirst ? yx : xy).toArray();
     const QString label = Protocol::label(item.value("label"));

@@ -1,5 +1,7 @@
 #include "window.h"
 
+#include "language.h"
+
 #include "combo.h"
 #include "ui.h"
 
@@ -27,17 +29,17 @@ struct TaskSetup {
 std::optional<TaskSetup> askSetup(QWidget *parent, bool askClasses, const QList<DatasetFormat> &formats)
 {
     QDialog dialog(parent);
-    dialog.setWindowTitle(QStringLiteral("标注设置"));
     auto *layout = new QVBoxLayout(&dialog);
     auto *format = new Combo(&dialog);
     format->setObjectName(QStringLiteral("outputFormat"));
-    format->setAccessibleName(QStringLiteral("输出格式"));
     for (const auto item : formats)
         format->addItem(item == DatasetFormat::Yolo ? QStringLiteral("YOLO") : QStringLiteral("COCO"));
     format->setEnabled(formats.size() > 1);
-    layout->addWidget(new QLabel(QStringLiteral("输出格式"), &dialog));
+    auto *formatLabel = new QLabel(&dialog);
+    formatLabel->setBuddy(format);
+    layout->addWidget(formatLabel);
     layout->addWidget(format);
-    auto *label = new QLabel(QStringLiteral("英文类别（每行一个）"), &dialog);
+    auto *label = new QLabel(&dialog);
     auto *input = new QPlainTextEdit(&dialog);
     input->setObjectName(QStringLiteral("folderClasses"));
     input->setPlaceholderText(QStringLiteral("person\ncar\ntraffic light"));
@@ -46,15 +48,22 @@ std::optional<TaskSetup> askSetup(QWidget *parent, bool askClasses, const QList<
     input->setVisible(askClasses);
     layout->addWidget(label);
     layout->addWidget(input);
-    auto *error = new QLabel(QStringLiteral("请输入至少一个英文类别，每个类别需要包含英文字母。"), &dialog);
+    auto *error = new QLabel(&dialog);
     error->setObjectName(QStringLiteral("folderClassError"));
     error->setWordWrap(true);
     error->hide();
     layout->addWidget(error);
     auto *actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    actions->button(QDialogButtonBox::Ok)->setText(QStringLiteral("开始标注"));
-    actions->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
     layout->addWidget(actions);
+    Ui::onLanguage(&dialog, [&dialog, formatLabel, format, label, error, actions] {
+        dialog.setWindowTitle(L::tr("Annotation Setup"));
+        formatLabel->setText(L::tr("Output Format"));
+        format->setAccessibleName(formatLabel->text());
+        label->setText(L::tr("English Classes (one per line)"));
+        error->setText(L::tr("Enter at least one class. Each class must contain an English letter."));
+        actions->button(QDialogButtonBox::Ok)->setText(L::tr("Start Annotating"));
+        actions->button(QDialogButtonBox::Cancel)->setText(L::tr("Cancel"));
+    });
     QStringList classes;
     QObject::connect(actions, &QDialogButtonBox::accepted, &dialog, [&] {
         classes = Folder::parseClasses(input->toPlainText());
@@ -81,8 +90,12 @@ struct Resume {
 
 std::optional<Resume> readSaved(QWidget *parent, const QString &directory, DatasetFormat format, const QStringList &paths)
 {
-    QProgressDialog progress(QStringLiteral("正在读取已保存的标注…"), QStringLiteral("取消"), 0, 0, parent);
-    progress.setWindowTitle(QStringLiteral("恢复标注"));
+    QProgressDialog progress({}, {}, 0, 0, parent);
+    Ui::onLanguage(&progress, [&progress] {
+        progress.setWindowTitle(L::tr("Restore Annotations"));
+        progress.setLabelText(L::tr("Loading saved annotations…"));
+        progress.setCancelButtonText(L::tr("Cancel"));
+    });
     progress.setWindowModality(Qt::WindowModal);
     auto stop = std::make_shared<std::atomic_bool>(false);
     QFutureWatcher<Resume> watcher;
@@ -104,22 +117,23 @@ std::optional<Resume> readSaved(QWidget *parent, const QString &directory, Datas
 void Window::openTask(bool batch)
 {
     const auto last = imagePath_.isEmpty() ? QString{} : QFileInfo(imagePath_).absolutePath();
+    const auto folderPicker = QFileDialog::ShowDirsOnly;
     const auto source = batch
-        ? QFileDialog::getExistingDirectory(this, QStringLiteral("打开文件夹"), last)
-        : QFileDialog::getOpenFileName(this, QStringLiteral("打开图片"), last,
-            QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp *.webp);;所有文件 (*)"));
+        ? QFileDialog::getExistingDirectory(this, L::tr("Open Folder…"), last, folderPicker)
+        : QFileDialog::getOpenFileName(this, L::tr("Open Image…"), last,
+            L::tr("Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)"));
     if (source.isEmpty())
         return;
     const auto paths = batch ? Folder::images(source) : QStringList{source};
     QString error;
     const auto image = batch ? QImage{} : readImage(source, &error);
     if (paths.isEmpty() || (!batch && image.isNull())) {
-        Ui::notify(this, QMessageBox::Warning, QStringLiteral("无法打开输入"),
-            paths.isEmpty() ? QStringLiteral("文件夹中没有受支持的图片。") : error);
+        Ui::notify(this, QMessageBox::Warning, L::tr("Could Not Open Input"),
+            paths.isEmpty() ? L::tr("The folder contains no supported images.") : error);
         return;
     }
-    const auto destination = QFileDialog::getExistingDirectory(this, QStringLiteral("选择输出文件夹"),
-        output_.active() ? output_.directory() : last);
+    const auto destination = QFileDialog::getExistingDirectory(this, L::tr("Choose Output Folder"),
+        output_.active() ? output_.directory() : last, folderPicker);
     if (destination.isEmpty())
         return;
 
@@ -132,7 +146,7 @@ void Window::openTask(bool batch)
             return;
         output = Output(destination, setup->format, setup->classes);
         if (!output.check(&error)) {
-            Ui::notify(this, QMessageBox::Warning, QStringLiteral("无法使用输出文件夹"), error);
+            Ui::notify(this, QMessageBox::Warning, L::tr("Could Not Use Output Folder"), error);
             return;
         }
     } else {
@@ -147,7 +161,7 @@ void Window::openTask(bool batch)
         if (!resume)
             return;
         if (!resume->error.isEmpty()) {
-            Ui::notify(this, QMessageBox::Warning, QStringLiteral("无法恢复标注"), resume->error);
+            Ui::notify(this, QMessageBox::Warning, L::tr("Could Not Restore Annotations"), resume->error);
             return;
         }
         output = std::move(resume->output);

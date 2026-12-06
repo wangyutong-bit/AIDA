@@ -1,9 +1,42 @@
 #include "ui.h"
 
+#include "language.h"
+
 #include <QBoxLayout>
+#include <QEvent>
 #include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QPushButton>
+
+namespace {
+class LanguageHandler : public QObject {
+public:
+    LanguageHandler(QWidget *widget, std::function<void()> update)
+        : QObject(widget), update_(std::move(update))
+    {
+        widget->installEventFilter(this);
+        update_();
+    }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::LanguageChange)
+            update_();
+        return false;
+    }
+
+private:
+    std::function<void()> update_;
+};
+}
+
+void Ui::onLanguage(QWidget *widget, std::function<void()> update)
+{
+    new LanguageHandler(widget, std::move(update));
+}
 
 QString Ui::style()
 {
@@ -21,7 +54,8 @@ QString Ui::style()
         QLabel#aiProfileActive {
             background: #f2ecfc; color: #4b3086; border-radius: 7px; padding: 5px 8px; font-weight: 600;
         }
-        QLabel#aiConfigError { color: #a22843; }
+        QLabel#aiConfigError, QLabel#interfaceError { color: #a22843; }
+        QLabel#interfaceError { background: #fff6f8; padding: 8px 16px; }
         QScrollArea#aiConfigScroll QScrollBar:vertical { width: 9px; background: #f0f1f5; border: none; }
         QScrollArea#aiConfigScroll QScrollBar::handle:vertical { background: #8a88a1; border-radius: 4px; }
         QScrollArea#aiConfigScroll QScrollBar::add-line:vertical,
@@ -87,15 +121,17 @@ QString Ui::style()
         QListWidget#annotations QScrollBar::add-page:vertical,
         QListWidget#annotations QScrollBar::sub-page:vertical { background: none; }
         QMenu { padding: 6px; border: 1px solid #cfd3df; border-radius: 9px; background: #ffffff; }
-        QMenu::item { padding: 7px 14px; border-radius: 5px; }
-        QMenu::item:selected { background: #f1ebfa; color: #351b59; }
+        QMenu[aidaMenu="true"] { padding: 7px; border: none; background: transparent; }
+        QMenu::item { padding: 8px 14px; border-radius: 6px; }
+        QMenu#openMenu::item { padding: 8px 13px 8px 5px; }
+        QMenu::item:selected { background: #f4effb; color: #351b59; }
         QMenu::item:disabled { color: #707488; }
         QSplitter::handle { background: #dce0e9; }
         QSplitter::handle:hover { background: #a68bcf; }
     )");
 }
 
-QWidget *Ui::wordmark()
+QWidget *Ui::wordmark(QSize bounds)
 {
     auto *logo = new QLabel;
     const QPixmap artwork(QStringLiteral(":/aida/aida-wordmark.png"));
@@ -103,8 +139,39 @@ QWidget *Ui::wordmark()
     logo->setObjectName(QStringLiteral("wordmark"));
     logo->setPixmap(artwork);
     logo->setScaledContents(true);
-    logo->setFixedSize(artwork.size().scaled(76, 24, Qt::KeepAspectRatio));
+    logo->setFixedSize(artwork.size().scaled(bounds, Qt::KeepAspectRatio));
     return logo;
+}
+
+QIcon Ui::openIcon(bool folder)
+{
+    QPixmap art(36, 36);
+    art.setDevicePixelRatio(2);
+    art.fill(Qt::transparent);
+    QPainter painter(&art);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(QColor("#73569b"), 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    QPainterPath outline;
+    if (folder) {
+        outline.moveTo(2.5, 5.0);
+        outline.lineTo(7.0, 5.0);
+        outline.lineTo(8.5, 6.5);
+        outline.lineTo(15.5, 6.5);
+        outline.lineTo(15.5, 13.5);
+        outline.lineTo(2.5, 13.5);
+        outline.closeSubpath();
+    } else {
+        painter.drawRoundedRect(QRectF(2.5, 3.5, 13, 11), 2, 2);
+        painter.drawPoint(QPointF(11.5, 7.0));
+        outline.moveTo(3.5, 12.5);
+        outline.lineTo(7.0, 9.0);
+        outline.lineTo(9.0, 11.0);
+        outline.lineTo(10.5, 9.5);
+        outline.lineTo(14.5, 13.5);
+    }
+    painter.drawPath(outline);
+    painter.end();
+    return QIcon(art);
 }
 
 QPushButton *Ui::button(const QString &title, QBoxLayout *layout, const char *name)
@@ -132,6 +199,6 @@ void Ui::notify(QWidget *parent, QMessageBox::Icon icon, const QString &title,
     dialog.setText(detail.isEmpty() ? title : detail);
     if (!diagnostic.isEmpty())
         dialog.setDetailedText(diagnostic);
-    dialog.button(QMessageBox::Ok)->setText(QStringLiteral("确定"));
+    dialog.button(QMessageBox::Ok)->setText(L::tr("OK"));
     dialog.exec();
 }

@@ -1,8 +1,17 @@
 cmake_minimum_required(VERSION 3.21)
 project(AIDA VERSION 0.1.0 LANGUAGES CXX)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network Concurrent)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network Concurrent LinguistTools)
 qt_standard_project_setup()
+
+get_target_property(aida_qmake Qt6::qmake IMPORTED_LOCATION)
+execute_process(COMMAND "${aida_qmake}" -query QT_INSTALL_TRANSLATIONS
+    OUTPUT_VARIABLE aida_qt_translations OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+set(aida_qt_zh "${aida_qt_translations}/qtbase_zh_CN.qm")
+if(NOT EXISTS "${aida_qt_zh}")
+    message(FATAL_ERROR "Install the Qt translations package for the selected Qt kit (qtbase_zh_CN.qm).")
+endif()
+set_source_files_properties("${aida_qt_zh}" PROPERTIES QT_RESOURCE_ALIAS qtbase_zh_CN.qm)
 
 set(AIDA_SOURCES
     src/annotation.h
@@ -12,6 +21,7 @@ set(AIDA_SOURCES
     src/api_editor.h
     src/canvas.cpp
     src/canvas.h
+    src/canvas_input.cpp
     src/combo.cpp
     src/combo.h
     src/crops.cpp
@@ -25,6 +35,8 @@ set(AIDA_SOURCES
     src/dataset_rows.h
     src/folder.cpp
     src/folder.h
+    src/language.cpp
+    src/language.h
     src/palette.cpp
     src/palette.h
     src/protocol.cpp
@@ -40,21 +52,29 @@ set(AIDA_SOURCES
     src/vision_legacy.h
     src/vision_profiles.cpp
     src/vision_profiles.h
+    src/welcome.cpp
+    src/welcome.h
     src/window.cpp
     src/window.h
     src/window_actions.cpp
     src/window_save.cpp
     src/window_task.cpp
     src/window_folder.cpp
+    src/window_interface.cpp
 )
-qt_add_executable(AIDA WIN32 src/main.cpp ${AIDA_SOURCES})
-target_compile_features(AIDA PRIVATE cxx_std_17)
-target_link_libraries(AIDA PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurrent)
-qt_add_resources(AIDA app_icon
+add_library(aida_resources OBJECT)
+target_link_libraries(aida_resources PRIVATE Qt6::Core)
+qt_add_lrelease(aida_resources TS_FILES translations/aida_zh_CN.ts QM_FILES_OUTPUT_VARIABLE aida_messages)
+set_source_files_properties("${aida_messages}" PROPERTIES QT_RESOURCE_ALIAS aida_zh_CN.qm)
+qt_add_resources(aida_resources aida_messages PREFIX "/i18n" FILES "${aida_messages}" "${aida_qt_zh}")
+qt_add_resources(aida_resources app_icon
     PREFIX "/aida"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
-    FILES assets/aida-caption.png assets/aida-wordmark.png
-)
+    FILES assets/aida-caption.png assets/aida-wordmark.png)
+
+qt_add_executable(AIDA WIN32 src/main.cpp ${AIDA_SOURCES})
+target_compile_features(AIDA PRIVATE cxx_std_17)
+target_link_libraries(AIDA PRIVATE aida_resources Qt6::Widgets Qt6::Network Qt6::Concurrent)
 if(WIN32)
     enable_language(RC)
     configure_file(assets/aida.rc.in aida.rc @ONLY)
@@ -71,9 +91,9 @@ if(AIDA_BUILD_TESTS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
     qt_add_executable(aida_folder_check
         tests/folder_check.cpp tests/folder_check.h tests/resume_check.cpp
-        tests/config_check.cpp tests/mock_vision.cpp tests/window_driver.cpp ${AIDA_SOURCES})
+        tests/config_check.cpp tests/language_check.cpp tests/mock_vision.cpp tests/window_driver.cpp ${AIDA_SOURCES})
     target_compile_features(aida_folder_check PRIVATE cxx_std_17)
-    target_link_libraries(aida_folder_check PRIVATE Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Test)
+    target_link_libraries(aida_folder_check PRIVATE aida_resources Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Test)
     if(WIN32)
         target_link_libraries(aida_folder_check PRIVATE Crypt32)
     endif()

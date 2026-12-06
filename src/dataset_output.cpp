@@ -1,4 +1,6 @@
 #include "dataset_rows.h"
+
+#include "language.h"
 #include "dataset_files.h"
 
 #include <QDir>
@@ -18,7 +20,7 @@ bool compatible(const Catalog &catalog, const QStringList &classes, QString *err
         return true;
     for (int i = 0; i < catalog.names.size(); ++i) {
         if (i >= classes.size() || !sameCategory(classes[i], catalog.names[i])) {
-            *error = QStringLiteral("输出文件夹的已有类别编号与本次清单不一致。请选择对应的类别顺序或其他输出文件夹。");
+            *error = L::tr("The existing category IDs do not match this class list. Use the existing class order or choose a different output folder.");
             return false;
         }
     }
@@ -49,7 +51,7 @@ bool stage(QSaveFile &file, const QByteArray &bytes, QString *error)
 {
     if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size())
         return true;
-    *error = QStringLiteral("无法写入 %1。%2").arg(file.fileName(), file.errorString());
+    *error = L::tr("Could not write %1. %2").arg(file.fileName(), file.errorString());
     return false;
 }
 
@@ -57,7 +59,7 @@ bool commit(QSaveFile &file, QString *error)
 {
     if (file.commit())
         return true;
-    *error = QStringLiteral("无法保存 %1。%2").arg(file.fileName(), file.errorString());
+    *error = L::tr("Could not save %1. %2").arg(file.fileName(), file.errorString());
     return false;
 }
 
@@ -77,7 +79,7 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
     const QDir dir(directory_);
     QLockFile lock(dir.filePath(QStringLiteral(".aida-save.lock")));
     if (!lock.tryLock(0)) {
-        *error = QStringLiteral("无法取得输出文件夹的写入权限，或有另一个保存操作正在进行。");
+        *error = L::tr("Could not lock the output folder for writing. Another save may be in progress.");
         return false;
     }
 
@@ -104,7 +106,7 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
     auto annotations = boxes;
     for (auto &box : annotations) {
         if (!box.approved || box.label.isEmpty()) {
-            *error = QStringLiteral("保存前请确认所有标注及其类别。");
+            *error = L::tr("Confirm all annotations and their classes before saving.");
             return false;
         }
         if (classes_.isEmpty())
@@ -133,7 +135,7 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
         if (!available(base)) {
             base = collisionStem(source);
             if (!available(base)) {
-                *error = QStringLiteral("输出中已有不同的同名图片。%1").arg(base);
+                *error = L::tr("The output already contains a different image with the same name. %1").arg(base);
                 return false;
             }
         }
@@ -142,7 +144,7 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
     const auto imagePath = dir.filePath(relativeImage);
     const bool newImage = !QFileInfo::exists(imagePath);
     if (known && !newImage && !matchesImage(imagePath, image)) {
-        *error = QStringLiteral("已保存的图片内容已更改。%1").arg(relativeImage);
+        *error = L::tr("The saved image has changed. %1").arg(relativeImage);
         return false;
     }
 
@@ -165,7 +167,7 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
         data = QJsonDocument(catalog.coco).toJson();
     }
     if (!dir.mkpath(QStringLiteral("images")) || (yolo && !dir.mkpath(QStringLiteral("labels")))) {
-        *error = QStringLiteral("无法创建图片或标签目录。");
+        *error = L::tr("Could not create the image or labels directory.");
         return false;
     }
 
@@ -177,7 +179,7 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
     if (!stage(annotation, data, error) || (changeMapping && !stage(mapping, names, error)))
         return false;
     if (newImage && (!picture.open(QIODevice::WriteOnly) || !image.save(&picture, "PNG"))) {
-        *error = QStringLiteral("无法写入图片 %1。%2").arg(relativeImage, picture.errorString());
+        *error = L::tr("Could not write image %1. %2").arg(relativeImage, picture.errorString());
         return false;
     }
 
@@ -196,7 +198,7 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
             QSaveFile previous(dataPath(dir, format_));
             QString rollbackError;
             if (!stage(previous, catalog.previous, &rollbackError) || !commit(previous, &rollbackError))
-                *error += QStringLiteral(" 还原类别清单失败。%1").arg(rollbackError);
+                *error += L::tr(" Could not restore the class list. %1").arg(rollbackError);
         } else if (changeMapping) {
             QFile::remove(dataPath(dir, format_));
         }
