@@ -10,19 +10,49 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QPainter>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
 using Ui::button;
 using Ui::notify;
 using Ui::text;
+
+namespace {
+constexpr int toolbarHeight = 32;
+constexpr int actionHeight = 40;
+constexpr int selectorHeight = 48;
+
+class AnnotationRow : public QStyledItemDelegate {
+public:
+    explicit AnnotationRow(QListWidget *list) : QStyledItemDelegate(list), list_(list) {}
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::paint(painter, option, index);
+        if (!list_->hasFocus() || index != list_->currentIndex())
+            return;
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(QPen(QColor("#7657a9"), 1.5));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRoundedRect(QRectF(option.rect).adjusted(1, 1, -1, -1), 6, 6);
+        painter->restore();
+    }
+
+private:
+    const QListWidget *list_;
+};
+}
 
 Window::Window(const QString &configPath)
     : vision_(nullptr, configPath)
@@ -42,17 +72,19 @@ Window::Window(const QString &configPath)
     auto *header = new QWidget;
     header->setObjectName(QStringLiteral("header"));
     auto *toolbar = new QHBoxLayout(header);
-    toolbar->setContentsMargins(12, 9, 16, 9);
-    toolbar->setSpacing(7);
+    toolbar->setContentsMargins(16, 10, 16, 10);
+    toolbar->setSpacing(8);
     tools_ = new QWidget(header);
     auto *tools = new QHBoxLayout(tools_);
     tools->setContentsMargins(0, 0, 0, 0);
-    tools->setSpacing(7);
+    tools->setSpacing(8);
     toolbar->addWidget(tools_);
     tools->addWidget(Ui::wordmark());
-    tools->addSpacing(13);
+    tools->addSpacing(8);
     auto *open = new MenuButton(QString{});
     open->setObjectName(QStringLiteral("openTask"));
+    open->setFixedHeight(toolbarHeight);
+    open->setMinimumWidth(76);
     open->menu()->setObjectName(QStringLiteral("openMenu"));
     tools->addWidget(open);
     auto *openImage = open->menu()->addAction(QString{});
@@ -61,20 +93,41 @@ Window::Window(const QString &configPath)
     openFolder->setObjectName(QStringLiteral("openFolder"));
     openImage->setIcon(Ui::openIcon(false));
     openFolder->setIcon(Ui::openIcon(true));
-    auto *fit = button({}, tools);
-    previous_ = button({}, toolbar, "previousImage");
-    next_ = button({}, toolbar, "nextImage");
+    auto *fit = new Glass::Button({});
+    fit->setFixedHeight(toolbarHeight);
+    tools->addWidget(fit);
+
+    navigation_ = new QWidget;
+    navigation_->setAttribute(Qt::WA_StyledBackground);
+    navigation_->setObjectName(QStringLiteral("navigation"));
+    navigation_->setFixedHeight(toolbarHeight);
+    auto *navigation = new QHBoxLayout(navigation_);
+    navigation->setContentsMargins(3, 1, 3, 1);
+    navigation->setSpacing(0);
+    previous_ = button({}, navigation, "previousImage");
+    auto *divider = new QFrame;
+    divider->setObjectName(QStringLiteral("navSeparator"));
+    divider->setFixedSize(1, 16);
+    navigation->addWidget(divider, 0, Qt::AlignVCenter);
+    next_ = button({}, navigation, "nextImage");
+    toolbar->addWidget(navigation_);
+
+    fileInfo_ = Ui::filename();
+    toolbar->addWidget(fileInfo_, 1);
     progress_ = text({}, "imageProgress");
     toolbar->addWidget(progress_);
     savedProgress_ = text({}, "saveProgress");
     toolbar->addWidget(savedProgress_);
     toolbar->addSpacing(8);
-    fileInfo_ = text({}, "filename");
-    fileInfo_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    toolbar->addWidget(fileInfo_, 1);
-    auto *settings = button({}, toolbar, "visionSettings");
+    auto *settings = new Glass::Button({});
+    settings->setObjectName(QStringLiteral("visionSettings"));
+    settings->setFixedHeight(toolbarHeight);
+    toolbar->addWidget(settings);
     auto *language = new MenuButton(QString{});
     language->setObjectName(QStringLiteral("languageMenu"));
+    language->menu()->setObjectName(QStringLiteral("languageOptions"));
+    language->setFixedHeight(toolbarHeight);
+    language->setMinimumWidth(92);
     toolbar->addWidget(language);
     auto *languages = new QActionGroup(language);
     languages->setExclusive(false);
@@ -100,37 +153,46 @@ Window::Window(const QString &configPath)
     work_ = new QStackedWidget(root);
     auto *splitter = new QSplitter;
     splitter->setChildrenCollapsible(false);
-    splitter->setHandleWidth(3);
+    splitter->setHandleWidth(2);
     canvas_ = new Canvas;
     splitter->addWidget(canvas_);
     auto *inspector = new QWidget;
     inspector->setObjectName(QStringLiteral("inspector"));
-    inspector->setMinimumWidth(282);
+    inspector->setMinimumWidth(322);
     auto *side = new QVBoxLayout(inspector);
-    side->setContentsMargins(14, 14, 14, 14);
-    side->setSpacing(9);
+    side->setContentsMargins(16, 16, 16, 16);
+    side->setSpacing(10);
     auto *visionPanel = new QWidget;
     visionPanel->setObjectName(QStringLiteral("visionPanel"));
     visionPanel->setAttribute(Qt::WA_StyledBackground);
     auto *visionLayout = new QVBoxLayout(visionPanel);
-    visionLayout->setContentsMargins(11, 10, 11, 11);
+    visionLayout->setContentsMargins(12, 12, 12, 12);
     visionLayout->setSpacing(8);
     prompt_ = new QLineEdit;
     prompt_->setObjectName(QStringLiteral("instruction"));
+    prompt_->setFixedHeight(actionHeight);
     prompt_->setMaxLength(500);
     instructionLabel_ = text({}, "section");
     instructionLabel_->setBuddy(prompt_);
     visionLayout->addWidget(instructionLabel_);
     visionLayout->addWidget(prompt_);
     auto *actions = new QHBoxLayout;
+    actions->setSpacing(8);
     scan_ = button({}, actions, "suggestObjects");
-    generate_ = button({}, actions, "primary");
+    scan_->setFixedHeight(actionHeight);
+    generate_ = new Glass::Button({}, nullptr, Glass::Material::Purple);
+    generate_->setObjectName(QStringLiteral("primary"));
+    generate_->setFixedHeight(actionHeight);
+    actions->addWidget(generate_);
     actions->setStretch(1, 1);
     visionLayout->addLayout(actions);
     visionStatus_ = text({}, "visionStatus");
+    visionStatus_->setWordWrap(true);
     visionLayout->addWidget(visionStatus_);
     manual_ = button({}, visionLayout, "manualReview");
+    manual_->setFixedHeight(actionHeight);
     visionErrorButton_ = button({}, visionLayout, "visionError");
+    visionErrorButton_->setFixedHeight(actionHeight);
     visionErrorButton_->hide();
     side->addWidget(visionPanel);
     side->addSpacing(5);
@@ -150,19 +212,27 @@ Window::Window(const QString &configPath)
     suggestions_->setObjectName(QStringLiteral("suggestions"));
     suggestions_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     suggestions_->setMinimumContentsLength(7);
+    suggestions_->setFixedHeight(selectorHeight);
     side->addWidget(suggestions_);
+    emptyReview_ = text({}, "emptyReview");
+    emptyReview_->setWordWrap(true);
+    side->addWidget(emptyReview_);
     list_ = new QListWidget;
     list_->setObjectName(QStringLiteral("annotations"));
+    list_->setItemDelegate(new AnnotationRow(list_));
     list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     side->addWidget(list_, 1);
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
     auto *finish = new QHBoxLayout;
+    finish->setSpacing(8);
     approveAll_ = button({}, finish, "approveAll");
+    approveAll_->setFixedHeight(actionHeight);
     save_ = button({}, finish, "saveImage");
+    save_->setFixedHeight(actionHeight);
     side->addLayout(finish);
     splitter->addWidget(inspector);
     splitter->setStretchFactor(0, 1);
-    splitter->setSizes({837, 320});
+    splitter->setSizes({816, 342});
     work_->addWidget(splitter);
     if (!vision_.welcomeShown()) {
         welcome_ = new Welcome(openImage, openFolder, work_);
@@ -270,8 +340,7 @@ Window::Window(const QString &configPath)
         language->setAccessibleName(L::tr("Language") + QStringLiteral(" · ") + language->text());
         for (auto *action : languages->actions())
             action->setChecked(action->data().toString() == language_.code());
-        instructionLabel_->setText(L::tr("Annotation Prompt"));
-        prompt_->setAccessibleName(instructionLabel_->text());
+        prompt_->setAccessibleName(L::tr("Annotation Prompt"));
         prompt_->setPlaceholderText(L::tr("For example, “Annotate all cars”"));
         scan_->setText(L::tr("Suggest Objects"));
         manual_->setText(L::tr("Switch to Manual Review"));

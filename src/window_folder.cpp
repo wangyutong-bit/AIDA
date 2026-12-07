@@ -77,7 +77,6 @@ void Window::showImage(const QString &path, const QImage &image)
     canvas_->setImage(image_);
     fileInfo_->setText(QFileInfo(path).fileName());
     fileInfo_->setToolTip(path);
-    fileInfo_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     dismissWelcome();
     refresh();
 }

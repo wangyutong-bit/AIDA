@@ -14,7 +14,11 @@ public:
     void start(bool animate);
     void finish();
 
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
 private:
+    MenuButton *open_;
     QGraphicsOpacityEffect *hello_;
     QGraphicsOpacityEffect *wordmark_;
     QSequentialAnimationGroup *motion_;

@@ -24,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QWindow>
 #include <QUuid>
 
 #include <cstdlib>
@@ -240,7 +241,8 @@ void FolderCheck::workflow()
 
     QCOMPARE(progress->text(), QStringLiteral("4 / 4"));
     server.reply(server.images().lastIndexOf(21), {});
-    QTRY_COMPARE(status->text(), QStringLiteral("识别完成 · 0 个候选框"));
+    QTRY_COMPARE(status->text(), QStringLiteral("识别完成"));
+    QCOMPARE(window.findChild<QLabel *>("emptyReview")->text(), QStringLiteral("未检测到目标"));
     QVERIFY(!save->isEnabled());
     approve->click();
     saveKey(canvas);
@@ -369,6 +371,12 @@ void FolderCheck::canvasGestures()
     QCOMPARE(canvas.cursor().shape(), Qt::ArrowCursor);
     movePointer(canvas, body);
     QCOMPARE(canvas.cursor().shape(), Qt::CrossCursor);
+    const bool underMouse = canvas.underMouse();
+    canvas.setAttribute(Qt::WA_UnderMouse);
+    canvas.windowHandle()->setCursor(Qt::ArrowCursor);
+    movePointer(canvas, body + QPoint(1, 0));
+    QCOMPARE(canvas.windowHandle()->cursor().shape(), Qt::CrossCursor);
+    canvas.setAttribute(Qt::WA_UnderMouse, underMouse);
     QTest::mouseClick(&canvas, Qt::LeftButton, {}, body);
     QCOMPARE(selected.size(), 1);
     QCOMPARE(selected.front().front().toInt(), 0);

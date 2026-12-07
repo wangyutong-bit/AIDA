@@ -220,8 +220,12 @@
             <translation>识别完成</translation>
         </message>
         <message>
-            <source>Detection Complete · 0 Suggestions</source>
-            <translation>识别完成 · 0 个候选框</translation>
+            <source>No targets detected</source>
+            <translation>未检测到目标</translation>
+        </message>
+        <message>
+            <source>Object suggestions complete</source>
+            <translation>对象建议已完成</translation>
         </message>
         <message>
             <source>Detection Failed</source>
@@ -289,7 +293,7 @@
         </message>
         <message>
             <source>Generate Boxes</source>
-            <translation>生成框</translation>
+            <translation>生成候选框</translation>
         </message>
         <message>
             <source>Image Annotation Canvas</source>
@@ -340,6 +344,14 @@
             <translation>新建配置</translation>
         </message>
         <message>
+            <source>Profiles</source>
+            <translation>配置列表</translation>
+        </message>
+        <message>
+            <source>No AI profiles yet.</source>
+            <translation>暂无 AI 配置</translation>
+        </message>
+        <message>
             <source>Next</source>
             <translation>下一张</translation>
         </message>
@@ -388,8 +400,8 @@
             <translation>恢复标注</translation>
         </message>
         <message>
-            <source>Restored · Confirmed Empty</source>
-            <translation>已恢复 · 已确认空图</translation>
+            <source>Confirmed no targets</source>
+            <translation>已人工确认无目标</translation>
         </message>
         <message>
             <source>Retry Detection</source>

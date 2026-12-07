@@ -117,14 +117,15 @@ bool Canvas::visible(int index) const
 void Canvas::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), QColor("#eef0f4"));
+    const QColor surround("#eeedf2");
+    painter.fillRect(rect(), surround);
     if (image_.isNull()) {
         painter.setRenderHint(QPainter::Antialiasing);
         const QPointF center = rect().center();
         const QRectF frame(center.x() - 25, center.y() - 49, 50, 38);
         painter.setPen(QPen(QColor("#747a94"), 1.5));
         painter.drawRect(frame);
-        painter.setBrush(QColor("#eef0f4"));
+        painter.setBrush(surround);
         for (const QPointF &corner : corners(frame))
             painter.drawRect(QRectF(corner - QPointF(2.5, 2.5), QSizeF(5, 5)));
 
@@ -154,12 +155,12 @@ void Canvas::paintEvent(QPaintEvent *)
         QColor fill(color);
         fill.setAlpha(current ? 36 : 14);
         painter.setBrush(fill);
-        painter.setPen(QPen(color, current ? 2.5 : 1.8, box.approved || current ? Qt::SolidLine : Qt::DashLine));
+        painter.setPen(QPen(color, current ? 2.5 : 1.8, box.approved ? Qt::SolidLine : Qt::DashLine));
         painter.drawRect(outline);
 
         const QString label = box.label.isEmpty() ? QString::number(i + 1)
                                                    : QStringLiteral("%1  %2").arg(i + 1).arg(box.label);
-        const int nameWidth = qMin(width(), painter.fontMetrics().horizontalAdvance(label) + 12);
+        const int nameWidth = qMin(width(), painter.fontMetrics().horizontalAdvance(label) + 14);
         const QRectF tag(qBound(0.0, outline.left(), double(width() - nameWidth)),
                          qMax(0.0, outline.top() - 21), nameWidth, 21);
         painter.fillRect(tag, color);

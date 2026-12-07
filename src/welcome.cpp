@@ -8,13 +8,10 @@
 #include <QGraphicsOpacityEffect>
 #include <QLabel>
 #include <QMenu>
+#include <QPainter>
 #include <QPropertyAnimation>
 #include <QSequentialAnimationGroup>
 #include <QVBoxLayout>
-
-#ifdef Q_OS_WIN
-#include <qt_windows.h>
-#endif
 
 Welcome::Welcome(QAction *openImage, QAction *openFolder, QWidget *parent)
     : QWidget(parent)
@@ -22,35 +19,37 @@ Welcome::Welcome(QAction *openImage, QAction *openFolder, QWidget *parent)
     setObjectName(QStringLiteral("welcome"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(24, 24, 24, 24);
-    layout->setSpacing(24);
+    layout->setSpacing(21);
     layout->addStretch(4);
 
     auto *title = new QWidget(this);
     auto *line = new QHBoxLayout(title);
     line->setContentsMargins(0, 0, 0, 0);
     auto font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
-    font.setPointSize(52);
+    font.setPointSize(48);
     font.setWeight(QFont::Normal);
     auto *hello = Ui::text(QStringLiteral("hello"), "welcomeTitle");
     hello->setFont(font);
     hello->setAccessibleName(QStringLiteral("hello AIDA"));
     line->setSpacing(QFontMetrics(font).horizontalAdvance(u' '));
     line->addWidget(hello, 0, Qt::AlignVCenter);
-    auto *mark = Ui::wordmark(QSize(190, 55));
+    auto *mark = Ui::wordmark(QSize(184, 49));
     mark->setObjectName(QStringLiteral("welcomeWordmark"));
     mark->setAccessibleName({});
     line->addWidget(mark, 0, Qt::AlignVCenter);
     layout->addWidget(title, 0, Qt::AlignHCenter);
 
-    auto *open = new MenuButton(QString{});
-    open->setObjectName(QStringLiteral("welcomeOpen"));
-    open->menu()->setObjectName(QStringLiteral("openMenu"));
-    open->setMinimumSize(118, 38);
-    open->menu()->addAction(openImage);
-    open->menu()->addAction(openFolder);
-    layout->addWidget(open, 0, Qt::AlignHCenter);
+    open_ = new MenuButton(QString{});
+    open_->setObjectName(QStringLiteral("welcomeOpen"));
+    open_->setFixedSize(132, 40);
+    open_->sampleWelcomeBackdrop();
+    open_->menu()->setObjectName(QStringLiteral("openMenu"));
+    open_->menu()->setMinimumWidth(166);
+    open_->menu()->addAction(openImage);
+    open_->menu()->addAction(openFolder);
+    layout->addWidget(open_, 0, Qt::AlignHCenter);
     layout->addStretch(6);
-    Ui::onLanguage(this, [open] { open->setText(L::tr("Open")); });
+    Ui::onLanguage(this, [this] { open_->setText(L::tr("Open")); });
 
     hello_ = new QGraphicsOpacityEffect(hello);
     hello->setGraphicsEffect(hello_);
@@ -70,12 +69,13 @@ Welcome::Welcome(QAction *openImage, QAction *openFolder, QWidget *parent)
 
 bool Welcome::motionEnabled()
 {
-#ifdef Q_OS_WIN
-    BOOL enabled = FALSE;
-    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && enabled;
-#else
-    return false;
-#endif
+    return Glass::motionEnabled();
+}
+
+void Welcome::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    Glass::paintWelcomeBackdrop(painter, rect(), QRectF(open_->geometry()).center());
 }
 
 void Welcome::start(bool animate)

@@ -5,6 +5,7 @@
 #include <QLineF>
 #include <QMouseEvent>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include <cmath>
 
@@ -26,7 +27,12 @@ void Canvas::updateCursor(const QPointF &screen)
     } else if (onImage(screen)) {
         shape = Qt::CrossCursor;
     }
-    if (cursor().shape() != shape)
+    // The native window can reset its cursor across popups or focus switches while
+    // the canvas still has the previous shape stored.
+    const auto *native = window()->windowHandle();
+    const bool reset = underMouse() && native && !QApplication::activePopupWidget()
+        && native->cursor().shape() != shape;
+    if (cursor().shape() != shape || reset)
         setCursor(shape);
 }
 

@@ -54,8 +54,10 @@ void FolderCheck::resume()
         QCOMPARE(text(window, "imageProgress"), QStringLiteral("2 / 4"));
         QTRY_COMPARE(server.images(), (QList<int>{1, 2}));
         server.reply(1, {});
-        QTRY_COMPARE(text(window, "visionStatus"), QStringLiteral("识别完成 · 0 个候选框"));
+        QTRY_COMPARE(text(window, "visionStatus"), QStringLiteral("识别完成"));
+        QCOMPARE(text(window, "emptyReview"), QStringLiteral("未检测到目标"));
         approve->click();
+        QCOMPARE(text(window, "emptyReview"), QStringLiteral("已人工确认无目标"));
         save->click();
         QCOMPARE(text(window, "imageProgress"), QStringLiteral("3 / 4"));
         QCOMPARE(text(window, "saveProgress"), QStringLiteral("已保存 2 / 4"));
@@ -82,7 +84,8 @@ void FolderCheck::resume()
         auto *previous = window.findChild<QPushButton *>("previousImage");
         auto *list = window.findChild<QListWidget *>("annotations");
         previous->click();
-        QCOMPARE(text(window, "visionStatus"), QStringLiteral("已恢复 · 已确认空图"));
+        QCOMPARE(text(window, "visionStatus"), QStringLiteral("已恢复标注"));
+        QCOMPARE(text(window, "emptyReview"), QStringLiteral("已人工确认无目标"));
         QCOMPARE(list->count(), 0);
         QVERIFY(!window.findChild<QPushButton *>("approveAll")->isVisible());
         previous->click();

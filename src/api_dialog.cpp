@@ -16,19 +16,25 @@ ApiDialog::ApiDialog(VisionClient &vision, QWidget *parent)
     : QDialog(parent), vision_(vision)
 {
     setObjectName(QStringLiteral("aiConfigList"));
-    setMinimumSize(470, 300);
-    resize(580, 360);
+    setMinimumWidth(480);
+    resize(560, 180);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(18, 16, 18, 16);
+    layout->setSpacing(10);
     auto *top = new QHBoxLayout;
+    auto *title = Ui::text({}, "section");
+    top->addWidget(title);
     top->addStretch();
     auto *add = Ui::button({}, top, "aiProfileNew");
+    add->setFixedHeight(34);
     layout->addLayout(top);
     connect(add, &QPushButton::clicked, this, [this] { edit(); });
 
     scroll_ = new QScrollArea(this);
     scroll_->setObjectName(QStringLiteral("aiConfigScroll"));
+    scroll_->viewport()->setObjectName(QStringLiteral("aiConfigViewport"));
+    scroll_->viewport()->setAutoFillBackground(false);
     scroll_->setFrameShape(QFrame::NoFrame);
     scroll_->setWidgetResizable(true);
     scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -38,9 +44,10 @@ ApiDialog::ApiDialog(VisionClient &vision, QWidget *parent)
     error_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(error_);
     error_->setVisible(!error_->text().isEmpty());
-    Ui::onLanguage(this, [this, add] {
+    Ui::onLanguage(this, [this, title, add] {
         setWindowTitle(L::tr("AI Settings"));
-        add->setText(L::tr("＋ New"));
+        title->setText(L::tr("Profiles"));
+        add->setText(L::tr("New Profile"));
         rebuild();
     });
 }
@@ -77,6 +84,7 @@ QWidget *ApiDialog::row(const VisionProfile &profile)
         });
     }
     auto *more = Ui::button(QStringLiteral("…"), layout, "aiProfileMore");
+    more->setFixedSize(34, 34);
     more->setAccessibleName(L::tr("Manage %1").arg(profile.name));
     auto *menu = new DropMenu(more);
     menu->addAction(L::tr("Edit"), this, [this, profile] { edit(profile); });
@@ -102,8 +110,16 @@ void ApiDialog::rebuild()
     const auto profiles = vision_.profiles();
     for (const auto &profile : profiles)
         layout->addWidget(row(profile));
-    layout->addStretch();
+    if (profiles.isEmpty())
+        layout->addWidget(Ui::text(L::tr("No AI profiles yet."), "aiProfileEmpty"));
     scroll_->setWidget(content);
+    const int listWidth = width() - this->layout()->contentsMargins().left()
+        - this->layout()->contentsMargins().right();
+    const int wrappedHeight = layout->heightForWidth(listWidth);
+    const int listHeight = wrappedHeight >= 0 ? wrappedHeight : layout->sizeHint().height();
+    scroll_->setFixedHeight(qMin(300, listHeight));
+    this->layout()->activate();
+    resize(width(), sizeHint().height());
     scroll_->verticalScrollBar()->setValue(scroll);
 }
 

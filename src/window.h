@@ -91,6 +91,7 @@ private:
     Canvas *canvas_;
     QStackedWidget *work_;
     QWidget *tools_;
+    QWidget *navigation_;
     Welcome *welcome_ = nullptr;
     QLabel *configAlert_;
     bool firstShow_ = true;
@@ -100,6 +101,7 @@ private:
     QLabel *visionStatus_;
     QLabel *instructionLabel_;
     QLabel *count_;
+    QLabel *emptyReview_;
     QLineEdit *prompt_;
     QComboBox *suggestions_;
     QListWidget *list_;

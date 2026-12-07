@@ -1,30 +1,25 @@
 #include "combo.h"
 
+#include <QCursor>
 #include <QFrame>
 #include <QKeyEvent>
 #include <QListView>
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
-#include <QRegion>
 #include <QScreen>
 #include <QShowEvent>
 #include <QStyleOptionButton>
 #include <QStylePainter>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
+#include <utility>
 
 namespace {
 void framePopup(QWidget *popup)
 {
     popup->setWindowFlags(popup->windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
-}
-
-void clipCorners(QWidget *popup)
-{
-    QPainterPath edge;
-    edge.addRoundedRect(QRectF(popup->rect()), 9, 9);
-    popup->setMask(QRegion(edge.toFillPolygon().toPolygon()));
+    popup->setAttribute(Qt::WA_TranslucentBackground);
 }
 
 constexpr int chevronWidth = 8;
@@ -81,18 +76,16 @@ public:
     {
         framePopup(this);
         setObjectName(QStringLiteral("comboPopup"));
-        setAttribute(Qt::WA_OpaquePaintEvent);
         setFrameStyle(QFrame::NoFrame);
     }
+
+    bool opensUp = false;
 
 protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
-        painter.fillRect(rect(), Qt::white);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(QColor("#cfd3df"), 1));
-        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 9, 9);
+        Glass::paintSurface(painter, rect(), Glass::Material::Popup, true, 0, {}, nullptr, opensUp);
     }
 };
 
@@ -102,37 +95,85 @@ DropMenu::DropMenu(QWidget *parent) : QMenu(parent)
 {
     framePopup(this);
     setProperty("aidaMenu", true);
-    setAttribute(Qt::WA_TranslucentBackground);
+    reveal_.setDuration(155);
+    reveal_.setEasingCurve(QEasingCurve::OutCubic);
+    reveal_.setStartValue(0.0);
+    reveal_.setEndValue(1.0);
+    connect(&reveal_, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        const qreal progress = value.toReal();
+        move(popupTarget_ - QPoint(0, qRound(travel_ * (1 - progress))));
+    });
+    connect(this, &QMenu::aboutToHide, &reveal_, &QVariantAnimation::stop);
+}
+
+void DropMenu::initStyleOption(QStyleOptionMenuItem *option, const QAction *action) const
+{
+    QMenu::initStyleOption(option, action);
+    if (objectName() == QStringLiteral("languageOptions")) {
+        option->checkType = QStyleOptionMenuItem::NotCheckable;
+        option->checked = false;
+        option->menuHasCheckableItems = false;
+    }
 }
 
 void DropMenu::paintEvent(QPaintEvent *event)
 {
     {
         QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QColor("#d7d8e4"));
-        painter.setBrush(Qt::white);
-        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 11, 11);
+        Glass::paintSurface(painter, rect(), Glass::Material::Popup, true, 0, {}, nullptr, opensUp_);
     }
     QMenu::paintEvent(event);
+    if (objectName() == QStringLiteral("languageOptions")) {
+        for (auto *action : actions()) {
+            if (!action->isChecked() || !action->isVisible())
+                continue;
+            const QRect row = actionGeometry(action);
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor("#615a72"));
+            painter.drawEllipse(QPointF(row.right() - 13, QRectF(row).center().y()), 2.8, 2.8);
+            break;
+        }
+    }
 }
 
 void DropMenu::showEvent(QShowEvent *event)
 {
     QMenu::showEvent(event);
+    if (std::exchange(keyboardOpening_, false)) {
+        for (auto *action : actions()) {
+            if (action->isEnabled() && action->isVisible() && !action->isSeparator()) {
+                setActiveAction(action);
+                break;
+            }
+        }
+    }
     const auto *button = qobject_cast<const QPushButton *>(parentWidget());
     if (!button || button->menu() != this)
         return;
     const auto screen = button->screen()->availableGeometry();
     if (height() > screen.height() || width() > screen.width())
         return;
-    constexpr int gap = 5;
+    constexpr int gap = 4;
     const auto origin = button->mapToGlobal(QPoint{});
     const int below = origin.y() + button->height() + gap;
     const int above = origin.y() - height() - gap;
-    const int x = qBound(screen.left(), origin.x(), screen.right() - width() + 1);
-    const int y = below + height() - 1 <= screen.bottom() ? below : above;
-    move(x, qMax(screen.top(), y));
+    const int aligned = objectName() == QStringLiteral("languageOptions")
+        ? origin.x() + button->width() - width() : origin.x();
+    const int x = qBound(screen.left(), aligned, screen.right() - width() + 1);
+    opensUp_ = below + height() - 1 > screen.bottom() && above >= screen.top();
+    const int y = qBound(screen.top(), opensUp_ ? above : below, screen.bottom() - height() + 1);
+    popupTarget_ = QPoint(x, y);
+    reveal_.stop();
+    if (!Glass::motionEnabled()) {
+        move(popupTarget_);
+        return;
+    }
+    // A short slide starts on the trigger's near edge and ends at the normal popup position.
+    travel_ = opensUp_ ? -gap : gap;
+    move(popupTarget_ - QPoint(0, travel_));
+    reveal_.start();
 }
 
 Combo::Combo(QWidget *parent)
@@ -181,8 +222,8 @@ void Combo::showPopup()
     const int height = qBound(1, desired, qMax(1, down ? roomBelow : roomAbove));
     const int width = qMin(desktop.width(), qMax(this->width(), list_->sizeHintForColumn(modelColumn()) + 28));
     const int left = qBound(desktop.left(), start.x(), desktop.right() + 1 - width);
+    static_cast<ComboPopup *>(panel_)->opensUp = !down;
     panel_->setGeometry(left, down ? below : start.y() - gap - height, width, height);
-    clipCorners(panel_);
     panel_->show();
     list_->setFocus(Qt::PopupFocusReason);
     list_->scrollTo(list_->currentIndex());
@@ -209,8 +250,10 @@ void Combo::choose(const QModelIndex &index)
 
 bool Combo::eventFilter(QObject *object, QEvent *event)
 {
-    if (object == panel_ && event->type() == QEvent::Hide)
+    if (object == panel_ && event->type() == QEvent::Hide) {
         QComboBox::hidePopup();
+        update();
+    }
     if (object == list_ && event->type() == QEvent::KeyPress) {
         const int key = static_cast<QKeyEvent *>(event)->key();
         if (key == Qt::Key_Escape) {
@@ -225,35 +268,57 @@ bool Combo::eventFilter(QObject *object, QEvent *event)
     return QComboBox::eventFilter(object, event);
 }
 
-void Combo::paintEvent(QPaintEvent *event)
+bool Combo::event(QEvent *event)
 {
-    QComboBox::paintEvent(event);
-    QPainter painter(this);
-    drawChevron(painter, QPointF(width() - 14, height() / 2.0 + 1), isEnabled());
+    const bool hadOutline = focus_.visible(*this);
+    focus_.handle(event);
+    if (hadOutline != focus_.visible(*this))
+        update();
+    return QComboBox::event(event);
 }
 
-MenuButton::MenuButton(const QString &text, QWidget *parent) : QPushButton(text, parent)
+void Combo::paintEvent(QPaintEvent *)
+{
+    QStylePainter painter(this);
+    QStyleOptionComboBox option;
+    initStyleOption(&option);
+    Glass::paintSurface(painter, rect(), Glass::Material::Clear, isEnabled(), underMouse() ? 0.45 : 0,
+                        mapFromGlobal(QCursor::pos()));
+    painter.drawControl(QStyle::CE_ComboBoxLabel, option);
+    drawChevron(painter, QPointF(width() - 17, height() / 2.0 + 1), isEnabled());
+    if (focus_.visible(*this))
+        Ui::paintFocus(painter, rect());
+}
+
+MenuButton::MenuButton(const QString &text, QWidget *parent) : Glass::Button(text, parent)
 {
     setProperty("menuButton", true);
     setMenu(new DropMenu(this));
 }
 
+void MenuButton::keyPressEvent(QKeyEvent *event)
+{
+    const int key = event->key();
+    if ((key == Qt::Key_Down || key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space)
+        && !event->isAutoRepeat()) {
+        static_cast<DropMenu *>(menu())->showFromKeyboard();
+        event->accept();
+        showMenu();
+        return;
+    }
+    Glass::Button::keyPressEvent(event);
+}
+
 void MenuButton::paintEvent(QPaintEvent *)
 {
-    QStyleOptionButton option;
-    initStyleOption(&option);
-    const QString caption = option.text;
-    option.text.clear();
-    option.features.setFlag(QStyleOptionButton::HasMenu, false);
-
-    QStylePainter painter(this);
-    painter.drawControl(QStyle::CE_PushButton, option);
-
+    QPainter painter(this);
+    paintGlass(painter);
+    const QString caption = text();
     constexpr int gap = 6;
-    const int textWidth = option.fontMetrics.horizontalAdvance(caption);
+    const int textWidth = fontMetrics().horizontalAdvance(caption);
     const int left = (width() - textWidth - gap - chevronWidth) / 2;
-    painter.drawItemText(QRect(left, 0, textWidth, height()), Qt::AlignCenter, option.palette,
-                         isEnabled(), caption, QPalette::ButtonText);
+    style()->drawItemText(&painter, QRect(left, 0, textWidth, height()), Qt::AlignCenter,
+                          palette(), isEnabled(), caption, QPalette::ButtonText);
     drawChevron(painter, QPointF(left + textWidth + gap + chevronWidth / 2.0, height() / 2.0 + 1),
                 isEnabled());
 }

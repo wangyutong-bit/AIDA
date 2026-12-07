@@ -22,6 +22,7 @@
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
+#include <QStyle>
 
 using Ui::notify;
 
@@ -36,6 +37,16 @@ QIcon dot(const QColor &color)
     painter.setBrush(color);
     painter.drawEllipse(QRect(1, 1, 10, 10));
     return QIcon(icon);
+}
+
+void setTone(QLabel *label, const char *tone)
+{
+    if (label->property("tone").toString() == QLatin1String(tone))
+        return;
+    label->setProperty("tone", QString::fromLatin1(tone));
+    label->style()->unpolish(label);
+    label->style()->polish(label);
+    label->update();
 }
 }
 
@@ -148,20 +159,34 @@ void Window::syncRun()
     const auto state = visionState();
     const bool open = output_.active();
     QString status;
+    const char *tone = "neutral";
     switch (state) {
     case Folder::State::Idle:
         status = vision_.configured() ? L::tr("Detecting…") : L::tr("Waiting for AI Settings");
+        tone = vision_.configured() ? "running" : "neutral";
         break;
-    case Folder::State::Running: status = L::tr("Detecting…"); break;
-    case Folder::State::Ready: status = L::tr("Detection Complete"); break;
-    case Folder::State::Empty: status = L::tr("Detection Complete · 0 Suggestions"); break;
-    case Folder::State::Failed: status = L::tr("Detection Failed"); break;
+    case Folder::State::Running:
+        status = L::tr("Detecting…");
+        tone = "running";
+        break;
+    case Folder::State::Ready:
+    case Folder::State::Empty:
+        status = !folder_.active() && visionAction_ == VisionAction::Categories
+            ? L::tr("Object suggestions complete") : L::tr("Detection Complete");
+        tone = "complete";
+        break;
+    case Folder::State::Failed:
+        status = L::tr("Detection Failed");
+        tone = "failure";
+        break;
     case Folder::State::Manual: status = L::tr("Manual Review"); break;
     case Folder::State::Restored:
-        status = doc().emptyOk() ? L::tr("Restored · Confirmed Empty") : L::tr("Annotations Restored");
+        status = L::tr("Annotations Restored");
+        tone = "complete";
         break;
     }
     visionStatus_->setText(status);
+    setTone(visionStatus_, tone);
     visionStatus_->setVisible(open);
     manual_->setVisible(open && waiting() && !image_.isNull());
     const bool retry = state == Folder::State::Failed;
@@ -175,9 +200,10 @@ void Window::syncRun()
 void Window::refresh()
 {
     const bool batch = folder_.active();
-    instructionLabel_->setVisible(!batch);
+    instructionLabel_->setText(batch ? L::tr("AI Detection") : L::tr("Annotation Prompt"));
     prompt_->setVisible(!batch);
     scan_->setVisible(!batch);
+    navigation_->setVisible(batch);
     previous_->setVisible(batch);
     next_->setVisible(batch);
     progress_->setVisible(batch);
@@ -224,6 +250,12 @@ void Window::refresh()
     remove_->setEnabled(hasSelection);
     approve_->setEnabled(hasSelection && !boxes.at(selected).approved && !boxes.at(selected).label.isEmpty());
     const bool empty = boxes.isEmpty();
+    const bool confirmedEmpty = empty && doc().emptyOk();
+    const bool noTargets = visionState() == Folder::State::Empty
+        && (batch || visionAction_ != VisionAction::Categories);
+    emptyReview_->setVisible(loaded && empty && (confirmedEmpty || noTargets));
+    emptyReview_->setText(confirmedEmpty ? L::tr("Confirmed no targets") : L::tr("No targets detected"));
+    setTone(emptyReview_, confirmedEmpty ? "complete" : "neutral");
     if (empty)
         approveAll_->setText(L::tr("Confirm Empty Image"));
     else if (review.named != review.pending)
@@ -242,6 +274,7 @@ QString Window::pickLabel(const QString &title, const QString &initial)
         auto *form = new QFormLayout(&dialog);
         auto *choices = new Combo(&dialog);
         choices->setObjectName(QStringLiteral("boxClass"));
+        choices->setFixedHeight(suggestions_->height());
         choices->addItems(folder_.classes());
         choices->setCurrentIndex(qMax(0, choices->findText(initial)));
         form->addRow(L::tr("Class Name"), choices);

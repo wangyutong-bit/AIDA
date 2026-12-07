@@ -35,6 +35,8 @@ set(AIDA_SOURCES
     src/dataset_rows.h
     src/folder.cpp
     src/folder.h
+    src/glass.cpp
+    src/glass.h
     src/language.cpp
     src/language.h
     src/palette.cpp
