@@ -37,7 +37,7 @@ void Window::connectVision()
         const bool automatic = visionAction_ == VisionAction::AutomaticBoxes;
         busy_ = false;
         singleState_ = predictions.isEmpty() ? Folder::State::Empty : Folder::State::Ready;
-        doc().merge(predictions, requestedCategory_, automatic);
+        doc().merge(predictions, requestedCategory_, automatic, singleEdits_);
         refresh();
     });
     connect(&vision_, &VisionClient::failed, this, [this](const Notice &error, const QString &details) {
@@ -70,6 +70,7 @@ void Window::showImage(const QString &path, const QImage &image)
     ++imageSerial_;
     imagePath_ = path;
     image_ = image;
+    singleEdits_.clear();
     requestedCategory_.clear();
     visionError_ = {};
     visionDetails_.clear();
@@ -83,8 +84,29 @@ void Window::showImage(const QString &path, const QImage &image)
 
 void Window::showFrame()
 {
-    const auto &path = folder_.current().path;
-    showImage(path, readImage(path));
+    auto &frame = folder_.current();
+    const auto path = frame.path;
+    auto image = readImage(path);
+    const auto pixels = imageFingerprint(image);
+    frameError_ = {};
+    if (image.isNull()) {
+        frameError_ = {QT_TRANSLATE_NOOP("L", "Could not read the image."), {}};
+    } else if (!frame.pixels.isEmpty() && frame.pixels != pixels) {
+        if (frame.session.dirty()) {
+            frameError_ = {QT_TRANSLATE_NOOP("L", "The source image changed. Restore it to continue editing."), {}};
+            image = {};
+        } else {
+            if (folder_.job() == folder_.index())
+                cancelJob();
+            frame = Folder::Frame{};
+            frame.path = path;
+        }
+    } else if (frame.pixels.isEmpty() && frame.state == Folder::State::Failed) {
+        folder_.retry();
+    }
+    if (!image.isNull())
+        frame.pixels = pixels;
+    showImage(path, image);
     queueFolder();
 }
 
@@ -92,7 +114,7 @@ void Window::queueFolder()
 {
     if (!vision_.configured())
         return;
-    const int wanted = folder_.wanted();
+    const int wanted = folder_.wanted(!image_.isNull());
     if (wanted == folder_.job())
         return;
     cancelJob();
@@ -102,24 +124,34 @@ void Window::queueFolder()
     const auto path = folder_.start(wanted);
     const auto visible = wanted == folder_.index() ? image_ : QImage{};
     // Decode and encode off the UI thread. Stale preparations cannot send a request.
-    auto *watcher = new QFutureWatcher<VisionInput>(this);
+    auto *watcher = new QFutureWatcher<PreparedFrame>(this);
     prepare_ = watcher;
-    connect(watcher, &QFutureWatcher<VisionInput>::finished, this, [this, watcher] {
+    connect(watcher, &QFutureWatcher<PreparedFrame>::finished, this, [this, watcher] {
         watcher->deleteLater();
         if (prepare_ != watcher)
             return;
         prepare_ = nullptr;
-        const auto input = watcher->result();
-        if (input.size.isEmpty()) {
-            const bool current = folder_.job() == folder_.index();
+        const auto prepared = watcher->result();
+        auto &frame = folder_.jobFrame();
+        const bool current = folder_.job() == folder_.index();
+        if (!frame.pixels.isEmpty() && frame.pixels != prepared.pixels) {
+            if (current) {
+                cancelJob();
+                queueFolder();
+            } else {
+                folder_.fail({}, {});
+            }
+        } else if (prepared.input.size.isEmpty()) {
             folder_.fail({QT_TRANSLATE_NOOP("L", "Could not read the image."), {}}, {});
             folderDone(current);
         } else {
-            vision_.detectAllowed(input, folder_.classes());
+            frame.pixels = prepared.pixels;
+            vision_.detectAllowed(prepared.input, folder_.classes());
         }
     });
     watcher->setFuture(QtConcurrent::run([path, visible] {
-        return VisionClient::prepare(visible.isNull() ? readImage(path) : visible);
+        const auto image = visible.isNull() ? readImage(path) : visible;
+        return PreparedFrame{imageFingerprint(image), VisionClient::prepare(image)};
     }));
 }
 
@@ -141,17 +173,17 @@ void Window::folderDone(bool current)
 
 void Window::retryImage()
 {
+    if (!frameError_.isEmpty()) {
+        showFrame();
+        return;
+    }
     if (!vision_.configured())
         editApi();
     if (!vision_.configured())
         return;
     folder_.retry();
-    if (image_.isNull()) {
-        showFrame();
-    } else {
-        refresh();
-        queueFolder();
-    }
+    refresh();
+    queueFolder();
 }
 
 void Window::manual()

@@ -101,8 +101,33 @@ void Window::run(VisionAction action)
         const QScopedValueRollback asking(askingForConfig_, true);
         editApi();
     }
-    if (vision_.configured() && !busy_)
+    if (vision_.configured() && !busy_) {
+        singleEdits_.clear();
         sendSingle(action, instruction, category);
+    }
+}
+
+bool Window::hasTarget() const
+{
+    return !prompt_->text().trimmed().isEmpty() || !doc().category().isEmpty();
+}
+
+void Window::runTargetOrRetry()
+{
+    if (hasTarget()) {
+        run(VisionAction::TargetBoxes);
+    } else if (!busy_ && !image_.isNull() && singleState_ == Folder::State::Failed && vision_.configured()) {
+        singleEdits_.clear();
+        sendSingle(visionAction_, sentInstruction_, requestedCategory_);
+    }
+}
+
+void Window::protectEdit(const QRectF &bounds)
+{
+    if (folder_.active())
+        folder_.protect(bounds);
+    else if (busy_)
+        singleEdits_.append(bounds);
 }
 
 void Window::sendSingle(VisionAction action, const QString &instruction, const QString &category)
@@ -185,16 +210,19 @@ void Window::syncRun()
         tone = "complete";
         break;
     }
-    visionStatus_->setText(status);
+    const bool readFailed = !frameError_.isEmpty();
+    visionStatus_->setText(readFailed ? frameError_.text() : status);
+    if (readFailed)
+        tone = "failure";
     setTone(visionStatus_, tone);
     visionStatus_->setVisible(open);
     manual_->setVisible(open && waiting() && !image_.isNull());
-    const bool retry = state == Folder::State::Failed;
-    const bool target = !prompt_->text().trimmed().isEmpty() || !doc().category().isEmpty();
-    const bool generate = !folder_.active() && !image_.isNull() && target && !busy_;
-    generate_->setText(retry ? L::tr("Retry Detection") : L::tr("Generate Boxes"));
-    generate_->setVisible(!folder_.active() || retry);
-    generate_->setEnabled((retry && vision_.configured()) || generate);
+    const bool retry = state == Folder::State::Failed && (folder_.active() || !hasTarget());
+    const bool generate = !folder_.active() && !image_.isNull() && hasTarget() && !busy_;
+    generate_->setText(readFailed ? L::tr("Reload Image")
+                                  : retry ? L::tr("Retry Detection") : L::tr("Generate Boxes"));
+    generate_->setVisible(!folder_.active() || retry || readFailed);
+    generate_->setEnabled(readFailed || (retry && vision_.configured()) || generate);
 }
 
 void Window::refresh()
@@ -244,7 +272,8 @@ void Window::refresh()
     const bool loaded = !image_.isNull();
     scan_->setEnabled(loaded && !busy_);
     syncRun();
-    const bool hasSelection = selected >= 0;
+    list_->setEnabled(loaded);
+    const bool hasSelection = loaded && selected >= 0;
     move_->setEnabled(hasSelection);
     rename_->setEnabled(hasSelection);
     remove_->setEnabled(hasSelection);
@@ -307,8 +336,7 @@ void Window::editLabel()
     const auto label = pickLabel(L::tr("Change Class"), doc().boxes()[selected].label);
     if (label.isEmpty() || serial != imageSerial_ || doc().boxRevision() != revision)
         return;
-    if (folder_.active())
-        folder_.protect(doc().boxes()[selected].bounds);
+    protectEdit(doc().boxes()[selected].bounds);
     doc().rename(selected, label);
     refresh();
 }
@@ -321,8 +349,7 @@ void Window::addBox(const QRectF &bounds)
     const auto label = pickLabel(L::tr("Add Annotation"), initial);
     if (label.isEmpty() || serial != imageSerial_)
         return;
-    if (folder_.active())
-        folder_.protect(bounds);
+    protectEdit(bounds);
     doc().add(bounds, label);
     saveEdit();
 }

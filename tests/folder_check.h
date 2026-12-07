@@ -18,6 +18,13 @@ private slots:
     void resume_data();
     void resume();
     void resumeCollision();
+    void resumeSourceIdentity();
+    void legacySourceConfirmation();
+    void orphanedCoco();
+    void prefetchChangedImage();
+    void unreadableImage();
+    void repairEmptyTask();
+    void singleRetryAndEdit();
     void scrollBar();
     void aiConfig();
     void aiConfigMigration();

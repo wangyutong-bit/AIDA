@@ -256,16 +256,14 @@ Window::Window(const QString &configPath)
     connect(generate_, &QPushButton::clicked, this, [this] {
         if (folder_.active()) {
             retryImage();
-        } else if (singleState_ == Folder::State::Failed) {
-            run(visionAction_);
         } else {
-            run(VisionAction::TargetBoxes);
+            runTargetOrRetry();
         }
     });
     connect(manual_, &QPushButton::clicked, this, &Window::manual);
     connect(prompt_, &QLineEdit::returnPressed, this, [this] {
-        if (!busy_ && generate_->isEnabled())
-            run(VisionAction::TargetBoxes);
+        if (generate_->isEnabled())
+            runTargetOrRetry();
     });
     connect(prompt_, &QLineEdit::textChanged, this, &Window::syncRun);
     connect(suggestions_, &QComboBox::currentIndexChanged, this, [this] {
@@ -276,9 +274,9 @@ Window::Window(const QString &configPath)
     connect(canvas_, &Canvas::selected, this, &Window::select);
     connect(canvas_, &Canvas::boxDrawn, this, &Window::addBox);
     connect(canvas_, &Canvas::boxMoved, this, [this](int index, const QRectF &bounds) {
-        if (folder_.active() && doc().visible(index)) {
-            folder_.protect(doc().boxes()[index].bounds);
-            folder_.protect(bounds);
+        if (doc().visible(index)) {
+            protectEdit(doc().boxes()[index].bounds);
+            protectEdit(bounds);
         }
         doc().move(index, bounds);
         refresh();
@@ -301,8 +299,8 @@ Window::Window(const QString &configPath)
     connect(move_, &QAction::triggered, canvas_, &Canvas::moveSelected);
     connect(rename_, &QAction::triggered, this, &Window::editLabel);
     connect(remove_, &QAction::triggered, this, [this] {
-        if (folder_.active() && doc().selected() >= 0)
-            folder_.protect(doc().boxes()[doc().selected()].bounds);
+        if (doc().selected() >= 0)
+            protectEdit(doc().boxes()[doc().selected()].bounds);
         doc().remove();
         saveEdit();
     });

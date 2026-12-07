@@ -17,8 +17,10 @@ inline const QSize imageSize{240, 120};
 
 bool fixture(const QString &directory, const QList<int> &images);
 enum class CancelAt { None, Input, Output, Setup };
+enum class LegacySource { Unspecified, Original, Different };
 bool openTask(Window &window, bool batch, const QString &source, const QString &output, const QString &format,
-              const QString &labels = {}, CancelAt cancel = CancelAt::None, bool validate = false);
+              const QString &labels = {}, CancelAt cancel = CancelAt::None, bool validate = false,
+              LegacySource legacy = LegacySource::Unspecified);
 QPoint screenPoint(const Canvas &canvas, const QPointF &point);
 QAction *action(QMenu *menu, const QString &name);
 QMenu *boxMenu(Window &window, Canvas &canvas, const QPoint &point);

@@ -17,6 +17,7 @@
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 
@@ -166,7 +167,27 @@ void Window::openTask(bool batch)
         }
         output = std::move(resume->output);
         boxes = std::move(resume->boxes);
-        if (output.classes().isEmpty() && boxes.size() != paths.size()) {
+        const bool legacy = std::any_of(boxes.cbegin(), boxes.cend(), [](const SavedImage &entry) {
+            return entry.needsSourceConfirmation;
+        });
+        if (legacy) {
+            const auto answer = QMessageBox::question(this, L::tr("Restore Annotations"),
+                L::tr("Some older exports do not record the original file path. Are these the original source images?"),
+                QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::No);
+            if (answer == QMessageBox::Cancel)
+                return;
+            for (auto entry = boxes.begin(); entry != boxes.end();) {
+                if (!entry->needsSourceConfirmation) {
+                    ++entry;
+                } else if (answer == QMessageBox::Yes) {
+                    output.associateLegacyImage(entry.key());
+                    ++entry;
+                } else {
+                    entry = boxes.erase(entry);
+                }
+            }
+        }
+        if (output.classes().isEmpty()) {
             const auto setup = askSetup(this, true, {format});
             if (!setup)
                 return;
@@ -181,6 +202,7 @@ void Window::openTask(bool batch)
     singleState_ = Folder::State::Idle;
     output_ = std::move(output);
     folder_ = {};
+    frameError_ = {};
     if (batch) {
         folder_.open(paths, output_.classes(), boxes);
         showFrame();

@@ -11,6 +11,8 @@
 #include <QLockFile>
 #include <QSaveFile>
 
+#include <algorithm>
+
 using namespace DatasetFiles;
 
 namespace {
@@ -39,7 +41,7 @@ qint64 setImage(QJsonArray &images, const QString &name, const QImage &image)
 {
     for (const auto value : images) {
         const auto entry = value.toObject();
-        if (entry.value("file_name").toString() == name)
+        if (imageLookupKey(entry.value("file_name").toString()) == imageLookupKey(name))
             return entry.value("id").toInteger();
     }
     const auto id = nextId(images);
@@ -119,37 +121,57 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
         }
     }
 
-    QString base = names_.value(source);
-    const auto available = [&](const QString &candidate) {
-        for (auto it = names_.cbegin(); it != names_.cend(); ++it) {
-            if (it.key() != source && sameCategory(it.value(), candidate))
-                return false;
-        }
-        const auto path = dir.filePath(imageName(candidate));
-        return QFileInfo::exists(path) ? matchesImage(path, image)
-            : !yolo || !QFileInfo::exists(dir.filePath(labelName(candidate)));
-    };
-    const bool known = !base.isEmpty();
-    if (!known) {
-        base = QFileInfo(source).completeBaseName();
-        if (!available(base)) {
-            base = collisionStem(source);
-            if (!available(base)) {
-                *error = L::tr("The output already contains a different image with the same name. %1").arg(base);
-                return false;
+    QByteArray data;
+    auto images = catalog.coco.value("images").toArray();
+    auto reservedImages = images;
+    if (yolo && QFileInfo::exists(dataPath(dir, DatasetFormat::Coco))) {
+        Catalog coco;
+        if (!readCatalog(dir, DatasetFormat::Coco, coco, error))
+            return false;
+        reservedImages = coco.coco.value("images").toArray();
+    }
+    const auto sourceId = sourceKey(source);
+    const auto known = names_.value(source);
+    const auto original = QFileInfo(source).completeBaseName();
+    const auto collision = collisionStem(source);
+    const auto version = versionStem(source, imageFingerprint(image));
+    QString base;
+    QString freeStem;
+    bool newImage = false;
+    bool tagLegacy = false;
+    QStringList candidates{known, original, collision, version};
+    candidates.removeAll(QString{});
+    candidates.removeDuplicates();
+    for (const auto &candidate : candidates) {
+        const auto name = imageName(candidate);
+        const auto path = dir.filePath(name);
+        if (QFileInfo::exists(path)) {
+            const auto saved = readImage(path);
+            const auto owner = saved.text(sourceText);
+            if ((owner == sourceId || (candidate == known && owner.isEmpty())) && samePixels(saved, image)) {
+                base = candidate;
+                tagLegacy = owner.isEmpty();
+                break;
             }
+            continue;
         }
+        const bool reserved = std::any_of(reservedImages.cbegin(), reservedImages.cend(), [&name](const auto &entry) {
+            return sameCategory(entry.toObject().value("file_name").toString(), name);
+        });
+        if (freeStem.isEmpty() && candidate != collision && !reserved
+            && !QFileInfo::exists(dir.filePath(labelName(candidate))))
+            freeStem = candidate;
+    }
+    if (base.isEmpty()) {
+        base = freeStem;
+        newImage = true;
+    }
+    if (base.isEmpty()) {
+        *error = L::tr("The output already contains a different image with the same name. %1").arg(original);
+        return false;
     }
     const auto relativeImage = imageName(base);
     const auto imagePath = dir.filePath(relativeImage);
-    const bool newImage = !QFileInfo::exists(imagePath);
-    if (known && !newImage && !matchesImage(imagePath, image)) {
-        *error = L::tr("The saved image has changed. %1").arg(relativeImage);
-        return false;
-    }
-
-    QByteArray data;
-    auto images = catalog.coco.value("images").toArray();
     const auto oldObjects = catalog.coco.value("annotations").toArray();
     QJsonArray objects;
     const auto imageId = yolo ? 0 : setImage(images, relativeImage, image);
@@ -178,13 +200,18 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
     const bool changeMapping = yolo && (!catalog.exists || catalog.previous != names);
     if (!stage(annotation, data, error) || (changeMapping && !stage(mapping, names, error)))
         return false;
-    if (newImage && (!picture.open(QIODevice::WriteOnly) || !image.save(&picture, "PNG"))) {
-        *error = L::tr("Could not write image %1. %2").arg(relativeImage, picture.errorString());
-        return false;
+    if (newImage || tagLegacy) {
+        // Keep source identity with the image so both export formats read the same owner.
+        auto tagged = image.convertToFormat(QImage::Format_ARGB32);
+        tagged.setText(sourceText, sourceId);
+        if (!picture.open(QIODevice::WriteOnly) || !tagged.save(&picture, "PNG")) {
+            *error = L::tr("Could not write image %1. %2").arg(relativeImage, picture.errorString());
+            return false;
+        }
     }
 
     // Publish the annotation last, leaving its previous version intact if any earlier write fails.
-    if (newImage && !commit(picture, error))
+    if ((newImage || tagLegacy) && !commit(picture, error))
         return false;
     if (changeMapping && !commit(mapping, error)) {
         if (newImage)

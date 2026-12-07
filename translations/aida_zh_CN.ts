@@ -168,6 +168,18 @@
             <translation>无法读取图片。</translation>
         </message>
         <message>
+            <source>The source image changed. Restore it to continue editing.</source>
+            <translation>源图片已更换。请恢复原图后继续编辑。</translation>
+        </message>
+        <message>
+            <source>Reload Image</source>
+            <translation>重新读取图片</translation>
+        </message>
+        <message>
+            <source>Some older exports do not record the original file path. Are these the original source images?</source>
+            <translation>部分旧版导出未记录源文件路径。当前选择的是当时审核的原始图片吗？</translation>
+        </message>
+        <message>
             <source>Could not restore annotations for %1. Check the contents of %2.</source>
             <translation>无法恢复 %1 的标注。请检查 %2 的内容。</translation>
         </message>

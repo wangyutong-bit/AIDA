@@ -16,8 +16,13 @@ struct Catalog {
 
 QString dataPath(const QDir &dir, DatasetFormat format);
 QString imageName(const QString &stem);
+QString imageLookupKey(const QString &name);
 QString labelName(const QString &stem);
 QString collisionStem(const QString &source);
+QString versionPrefix(const QString &source, const QString &sourceId);
+QString versionStem(const QString &source, const QByteArray &pixels);
+QString sourceKey(const QString &source);
+inline constexpr auto sourceText = "AIDA.Source";
 bool readCatalog(const QDir &dir, DatasetFormat format, Catalog &catalog, QString *error);
-bool matchesImage(const QString &path, const QImage &image);
+bool samePixels(const QImage &a, const QImage &b);
 }

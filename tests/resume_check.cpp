@@ -7,6 +7,7 @@
 
 #include <QComboBox>
 #include <QDir>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QListWidget>
@@ -213,12 +214,158 @@ void FolderCheck::resumeCollision()
     QVERIFY2(reopened.restore({second, first}, boxes, stop, &error), qPrintable(error));
     QCOMPARE(reopened.classes(), classes);
     QCOMPARE(boxes.size(), 2);
-    QVERIFY(boxes.value(second).isEmpty());
-    QCOMPARE(boxes.value(first).size(), 1);
-    QVERIFY(boxes.value(first).front().approved);
+    QVERIFY(boxes.value(second).boxes.isEmpty());
+    QCOMPARE(boxes.value(first).boxes.size(), 1);
+    QVERIFY(boxes.value(first).boxes.front().approved);
     QVERIFY2(reopened.save(first, firstImage, {}, &error), qPrintable(error));
     QCOMPARE(QDir(output + QStringLiteral("/labels")).entryList(QDir::Files).size(), 2);
     QCOMPARE(QDir(output + QStringLiteral("/images")).entryList(QDir::Files).size(), 2);
+}
+
+void FolderCheck::resumeSourceIdentity()
+{
+    QTemporaryDir dir;
+    const auto photos = dir.filePath("photos");
+    const auto other = dir.filePath("other");
+    const auto output = dir.filePath("output");
+    QVERIFY(dir.isValid() && fixture(photos, {1}) && fixture(other, {1}) && QDir().mkpath(output));
+    const auto first = QDir(photos).filePath("1.png");
+    const auto duplicate = QDir(photos).filePath("1.bmp");
+    const auto unrelated = QDir(other).filePath("1.png");
+    const auto picture = readImage(first);
+    QVERIFY(picture.save(duplicate));
+    QString error;
+    const Annotation box{QRectF(20, 22, 40, 42), QStringLiteral("car"), true};
+    Output writer(output, DatasetFormat::Yolo, classes);
+    QVERIFY2(writer.save(first, picture, {box}, &error), qPrintable(error));
+    Output reopened(output, DatasetFormat::Yolo, {});
+    SavedBoxes boxes;
+    const std::atomic_bool stop{false};
+    QVERIFY2(reopened.restore({unrelated, duplicate, first}, boxes, stop, &error), qPrintable(error));
+    QCOMPARE(boxes.size(), 1);
+    QVERIFY(boxes.contains(first));
+    QVERIFY2(reopened.save(unrelated, picture, {}, &error), qPrintable(error));
+    QVERIFY2(reopened.save(duplicate, picture, {{QRectF(2, 3, 12, 15), "Person", true}}, &error), qPrintable(error));
+
+    Output reopenedAgain(output, DatasetFormat::Yolo, {});
+    boxes.clear();
+    QVERIFY2(reopenedAgain.restore({unrelated, duplicate, first}, boxes, stop, &error), qPrintable(error));
+    QCOMPARE(boxes.size(), 3);
+    QVERIFY(boxes.value(unrelated).boxes.isEmpty());
+    QCOMPARE(boxes.value(duplicate).boxes.front().label, QStringLiteral("Person"));
+    QCOMPARE(boxes.value(first).boxes.front().label, QStringLiteral("car"));
+
+    // Simulate an export from an older release with no source identity.
+    QVERIFY(picture.save(QDir(output).filePath("images/1.png")));
+    Output legacy(output, DatasetFormat::Yolo, {});
+    boxes.clear();
+    QVERIFY2(legacy.restore({duplicate, first}, boxes, stop, &error), qPrintable(error));
+    QVERIFY(boxes.contains(duplicate));
+    QVERIFY(!boxes.contains(first));
+}
+
+void FolderCheck::orphanedCoco()
+{
+    QTemporaryDir dir;
+    const auto original = dir.filePath("original");
+    const auto replacement = dir.filePath("replacement");
+    const auto output = dir.filePath("output");
+    QVERIFY(dir.isValid() && fixture(original, {1}) && QDir().mkpath(replacement) && QDir().mkpath(output));
+    const auto first = QDir(original).filePath("1.png");
+    const auto second = QDir(replacement).filePath("1.png");
+    QImage picture(130, 90, QImage::Format_RGB32);
+    picture.fill(Qt::blue);
+    QVERIFY(picture.save(second));
+    QString error;
+    Output writer(output, DatasetFormat::Coco, classes);
+    const Annotation box{QRectF(20, 22, 40, 42), QStringLiteral("car"), true};
+    QVERIFY2(writer.save(first, readImage(first), {box}, &error), qPrintable(error));
+    const QDir dataset(output);
+    const auto originalLabels = records(dataset, "COCO", "1");
+    QVERIFY(!originalLabels.isEmpty());
+    QVERIFY(QFile::remove(dataset.filePath("images/1.png")));
+
+    Output reopened(output, DatasetFormat::Coco, {});
+    QVERIFY2(reopened.save(second, picture, {}, &error), qPrintable(error));
+    QCOMPARE(records(dataset, "COCO", "1"), originalLabels);
+    QVERIFY(!QFile::exists(dataset.filePath("images/1.png")));
+    const auto data = QJsonDocument::fromJson(read(dataset.filePath("annotations.json"))).object();
+    const auto images = data.value("images").toArray();
+    QCOMPARE(images.size(), 2);
+    const auto added = images.last().toObject();
+    QCOMPARE(added.value("width").toInt(), picture.width());
+    QCOMPARE(added.value("height").toInt(), picture.height());
+    QCOMPARE(readImage(dataset.filePath(added.value("file_name").toString())).pixelColor(0, 0), QColor(Qt::blue));
+    Output yolo(output, DatasetFormat::Yolo, {});
+    QVERIFY2(yolo.save(second, picture, {}, &error), qPrintable(error));
+    QVERIFY(!QFile::exists(dataset.filePath("images/1.png")));
+    QCOMPARE(records(dataset, "COCO", "1"), originalLabels);
+}
+
+void FolderCheck::legacySourceConfirmation()
+{
+    QTemporaryDir dir;
+    const auto photos = dir.filePath("photos");
+    const auto output = dir.filePath("output");
+    QVERIFY(dir.isValid() && fixture(photos, {1}) && QDir().mkpath(output));
+    const auto source = QDir(photos).filePath("1.png");
+    const auto picture = readImage(source);
+    Output writer(output, DatasetFormat::Yolo, {"car"});
+    QString error;
+    const Annotation box{QRectF(20, 22, 40, 42), QStringLiteral("car"), true};
+    QVERIFY2(writer.save(source, picture, {box}, &error), qPrintable(error));
+    QVERIFY(picture.save(QDir(output).filePath("images/1.png")));
+    const auto oldLabels = records(QDir(output), "YOLO", "1");
+    MockVision server;
+    QVERIFY(setup(server));
+    {
+        Window window(configPath_);
+        window.show();
+        QVERIFY(openTask(window, true, photos, output, {}, {}, CancelAt::None, false, LegacySource::Different));
+        QCOMPARE(text(window, "saveProgress"), QStringLiteral("已保存 0 / 1"));
+        QTRY_COMPARE(server.images(), (QList<int>{1}));
+        server.reply(0, {});
+        auto *approve = window.findChild<QPushButton *>("approveAll");
+        QTRY_VERIFY(approve->isVisible());
+        approve->click();
+        window.findChild<QPushButton *>("saveImage")->click();
+        QCOMPARE(records(QDir(output), "YOLO", "1"), oldLabels);
+    }
+    // With only the original export in view, accepting restores its reviewed boxes.
+    const auto confirmedOutput = dir.filePath("confirmed");
+    QVERIFY(QDir().mkpath(confirmedOutput));
+    Output confirmed(confirmedOutput, DatasetFormat::Yolo, {"car"});
+    QVERIFY2(confirmed.save(source, picture, {box}, &error), qPrintable(error));
+    QVERIFY(picture.save(QDir(confirmedOutput).filePath("images/1.png")));
+    Window window(configPath_);
+    window.show();
+    QVERIFY(openTask(window, true, photos, confirmedOutput, {}, {}, CancelAt::None, false, LegacySource::Original));
+    QCOMPARE(text(window, "saveProgress"), QStringLiteral("已保存 1 / 1"));
+    QCOMPARE(window.findChild<QListWidget *>("annotations")->count(), 1);
+}
+
+void FolderCheck::repairEmptyTask()
+{
+    QTemporaryDir dir;
+    const auto photos = dir.filePath("photos");
+    const auto output = dir.filePath("output");
+    QVERIFY(dir.isValid() && fixture(photos, {1}) && QDir().mkpath(output));
+    const auto input = QDir(photos).filePath("1.png");
+    Output writer(output, DatasetFormat::Yolo, {});
+    QString error;
+    QVERIFY2(writer.save(input, readImage(input), {}, &error), qPrintable(error));
+    MockVision server;
+    QVERIFY(setup(server));
+    Window window(configPath_);
+    window.show();
+    QVERIFY(openTask(window, true, photos, output, "YOLO", "car"));
+    QCOMPARE(text(window, "saveProgress"), QStringLiteral("已保存 1 / 1"));
+    auto *canvas = window.findChild<Canvas *>();
+    QTest::mousePress(canvas, Qt::LeftButton, {}, screenPoint(*canvas, {30, 35}));
+    QVERIFY(pickClass(window, {"car"}, "car", [&] {
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, screenPoint(*canvas, {80, 70}));
+    }));
+    QVERIFY(records(QDir(output), "YOLO", "1").startsWith("0 "));
 }
 
 void FolderCheck::scrollBar()

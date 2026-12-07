@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QLineF>
 #include <QListWidget>
 #include <QLockFile>
@@ -23,6 +24,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTcpSocket>
 #include <QTimer>
 #include <QWindow>
 #include <QUuid>
@@ -349,6 +351,108 @@ void FolderCheck::single()
     QTRY_COMPARE(window.findChild<QLabel *>("saveProgress")->text(), QStringLiteral("已保存 1 / 1"));
     const QFileInfo label(dir.filePath("labels/1.txt"));
     QVERIFY(label.isFile() && label.size() == 0);
+}
+
+void FolderCheck::prefetchChangedImage()
+{
+    QTemporaryDir dir;
+    const auto photos = dir.filePath("photos");
+    QVERIFY(dir.isValid() && fixture(photos, {1, 2}));
+    MockVision server;
+    QVERIFY(setup(server));
+    Window window(configPath_);
+    window.show();
+    QVERIFY(openTask(window, true, photos, dir.path(), "YOLO", "car"));
+    QTRY_COMPARE(server.images(), (QList<int>{1}));
+    server.reply(0, {});
+    QTRY_COMPARE(server.images(), (QList<int>{1, 2}));
+    server.reply(1, {box("car", 100)});
+    QTRY_VERIFY(!server.requests().at(1).socket);
+    auto replacement = readImage(QDir(photos).filePath("2.png"));
+    replacement.fill(MockVision::color(10));
+    QVERIFY(replacement.save(QDir(photos).filePath("2.png")));
+
+    auto *approve = window.findChild<QPushButton *>("approveAll");
+    auto *save = window.findChild<QPushButton *>("saveImage");
+    approve->click();
+    save->click();
+    QTRY_COMPARE(server.images(), (QList<int>{1, 2, 10}));
+    auto *list = window.findChild<QListWidget *>("annotations");
+    QCOMPARE(list->count(), 0);
+    server.reply(2, {box("car", 600)});
+    QTRY_COMPARE(list->count(), 1);
+    approve->click();
+    save->click();
+    QVERIFY(records(QDir(dir.path()), "YOLO", "2").startsWith("0 0.67000000"));
+    QCOMPARE(readImage(dir.filePath("images/2.png")).pixelColor(0, 0), MockVision::color(10));
+}
+
+void FolderCheck::unreadableImage()
+{
+    QTemporaryDir dir;
+    const auto photos = dir.filePath("photos");
+    QVERIFY(dir.isValid() && fixture(photos, {1, 2}));
+    QFile corrupt(QDir(photos).filePath("1.png"));
+    QVERIFY(corrupt.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(corrupt.write("broken"), 6);
+    corrupt.close();
+    MockVision server;
+    QVERIFY(setup(server));
+    Window window(configPath_);
+    window.show();
+    QVERIFY(openTask(window, true, photos, dir.path(), "YOLO", "car"));
+    auto *status = window.findChild<QLabel *>("visionStatus");
+    QCOMPARE(status->text(), QStringLiteral("无法读取图片。"));
+    QVERIFY(!window.findChild<QPushButton *>("saveImage")->isEnabled());
+    auto *next = window.findChild<QPushButton *>("nextImage");
+    QVERIFY(next->isEnabled());
+    next->click();
+    QCOMPARE(window.findChild<QLabel *>("filename")->text(), QStringLiteral("2.png"));
+    QVERIFY(!QFile::exists(dir.filePath("labels/1.txt")));
+    window.findChild<QPushButton *>("previousImage")->click();
+    QVERIFY(fixture(photos, {1}));
+    window.findChild<QPushButton *>("primary")->click();
+    QTRY_VERIFY(!server.images().isEmpty() && server.images().last() == 1);
+    QCOMPARE(status->text(), QStringLiteral("识别中"));
+}
+
+void FolderCheck::singleRetryAndEdit()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid() && fixture(dir.path(), {1}));
+    MockVision server;
+    QVERIFY(setup(server));
+    Window window(configPath_);
+    window.show();
+    QVERIFY(openTask(window, false, dir.filePath("1.png"), dir.path(), "YOLO"));
+    QTRY_COMPARE(server.images(), (QList<int>{1}));
+    server.fail(0);
+    auto *status = window.findChild<QLabel *>("visionStatus");
+    QTRY_COMPARE(status->text(), QStringLiteral("识别失败"));
+    auto *instruction = window.findChild<QLineEdit *>("instruction");
+    instruction->setText(QStringLiteral("框出所有人"));
+    auto *generate = window.findChild<QPushButton *>("primary");
+    generate->click();
+    QTRY_COMPARE(server.images().size(), 2);
+    QVERIFY(server.requests().at(1).prompt.contains(instruction->text()));
+    server.reply(1, {box("person", 100)});
+    auto *list = window.findChild<QListWidget *>("annotations");
+    QTRY_COMPARE(list->count(), 1);
+
+    QTest::keyClick(instruction, Qt::Key_Return);
+    QTRY_COMPARE(server.images().size(), 3);
+    QCOMPARE(server.requests().at(2).prompt, server.requests().at(1).prompt);
+    auto *canvas = window.findChild<Canvas *>();
+    auto *menu = boxMenu(window, *canvas, screenPoint(*canvas, {40, 24}));
+    QVERIFY(menu);
+    auto *remove = action(menu, QStringLiteral("删除框"));
+    QVERIFY(remove && remove->isEnabled());
+    menu->hide();
+    remove->trigger();
+    QCOMPARE(list->count(), 0);
+    server.reply(2, {box("person", 100)});
+    QTRY_COMPARE(status->text(), QStringLiteral("识别完成"));
+    QCOMPARE(list->count(), 0);
 }
 
 void FolderCheck::canvasGestures()

@@ -34,6 +34,10 @@ protected:
 
 private:
     enum class VisionAction { Categories, TargetBoxes, AutomaticBoxes };
+    struct PreparedFrame {
+        QByteArray pixels;
+        VisionInput input;
+    };
 
     void setLanguage(const QString &code);
     void connectVision();
@@ -51,7 +55,10 @@ private:
     void editApi();
     void applyProfile();
     void run(VisionAction action);
+    bool hasTarget() const;
+    void runTargetOrRetry();
     void sendSingle(VisionAction action, const QString &instruction, const QString &category);
+    void protectEdit(const QRectF &bounds);
     void select(int index);
     void refresh();
     void syncChoices();
@@ -76,7 +83,7 @@ private:
     Session single_;
     Output output_;
     Palette palette_;
-    QFutureWatcher<VisionInput> *prepare_ = nullptr;
+    QFutureWatcher<PreparedFrame> *prepare_ = nullptr;
     QImage image_;
     QString imagePath_;
     quint64 imageSerial_ = 0;
@@ -86,6 +93,8 @@ private:
     VisionAction visionAction_ = VisionAction::TargetBoxes;
     Notice visionError_;
     QString visionDetails_;
+    Notice frameError_;
+    QVector<QRectF> singleEdits_;
     QString requestedCategory_;
     QString sentInstruction_;
     Canvas *canvas_;

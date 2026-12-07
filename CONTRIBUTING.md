@@ -4,7 +4,7 @@
 
 ## 构建和测试
 
-Windows CI 使用 Visual Studio 2022、Qt 6.8.3 和 Release x64 配置。本地构建需要 Visual Studio 的 **使用 C++ 的桌面开发** 工作负载、CMake 3.21+，以及带 Widgets、Network、Concurrent 和 Test 模块的 Qt MSVC 套件。
+Windows CI 使用 Visual Studio 2022、Qt 6.8.3 和 Release x64 配置。本地构建需要 Visual Studio 的 **使用 C++ 的桌面开发** 工作负载、CMake 3.21+，以及包含 Widgets、Network、Concurrent、LinguistTools、Test 和中文翻译文件（`qtbase_zh_CN.qm`）的 Qt MSVC 套件。
 
 在仓库根目录运行 PowerShell，将 `$aidaQt` 改为本机的 Qt 套件目录。
 

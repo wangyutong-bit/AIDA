@@ -60,7 +60,8 @@ void Folder::open(const QStringList &paths, const QStringList &classes, const Sa
         frame.path = path;
         const auto result = saved.constFind(path);
         if (result != saved.cend()) {
-            frame.session.restore(result.value());
+            frame.session.restore(result->boxes);
+            frame.pixels = result->pixels;
             frame.state = State::Restored;
         } else if (firstUnsaved < 0) {
             firstUnsaved = int(frames_.size());
@@ -113,9 +114,9 @@ void Folder::retry()
     }
 }
 
-int Folder::wanted() const
+int Folder::wanted(bool currentReadable) const
 {
-    for (int i = index_; i < count() && i <= index_ + 1; ++i) {
+    for (int i = currentReadable ? index_ : index_ + 1; i < count() && i <= index_ + 1; ++i) {
         const auto &frame = frames_[i];
         if (frame.state == State::Idle || frame.state == State::Running)
             return i;

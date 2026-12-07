@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QSet>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -21,7 +22,7 @@ struct CocoIndex {
     {
         for (const auto item : coco.value("images").toArray()) {
             const auto image = item.toObject();
-            images.insert(image.value("file_name").toString(), image);
+            images.insert(imageLookupKey(image.value("file_name").toString()), image);
         }
         for (const auto item : coco.value("annotations").toArray())
             objects[item.toObject().value("image_id").toInteger(-1)].append(item);
@@ -73,7 +74,7 @@ bool readYolo(const QString &path, const QStringList &classes, const QSize &size
 bool readCoco(const CocoIndex &index, const QString &name, const Catalog &catalog,
               const QSize &size, QVector<Annotation> &boxes)
 {
-    const auto image = index.images.value(name);
+    const auto image = index.images.value(imageLookupKey(name));
     const auto id = image.value("id").toInteger(-1);
     if (id < 0 || image.value("width").toInt() != size.width() || image.value("height").toInt() != size.height())
         return false;
@@ -115,23 +116,53 @@ bool Output::restore(const QStringList &paths, SavedBoxes &saved, const std::ato
     const bool yolo = format_ == DatasetFormat::Yolo;
     const CocoIndex coco(catalog.coco);
     QSet<QString> used;
+    QSet<QString> copies;
+    QSet<QString> versions;
+    for (const auto &file : QDir(dir.filePath(QStringLiteral("images"))).entryInfoList({QStringLiteral("*.png")}, QDir::Files)) {
+        const auto stem = file.completeBaseName().toCaseFolded();
+        copies.insert(stem);
+        const auto separator = stem.lastIndexOf(u'_');
+        if (separator >= 0 && stem.size() - separator == 17)
+            versions.insert(stem.left(separator));
+    }
+    QHash<QString, QStringList> byStem;
+    for (const auto &path : paths)
+        byStem[QFileInfo(path).completeBaseName().toCaseFolded()].append(path);
     for (const auto &source : paths) {
         if (stop.load())
             return false;
-        QImage image;
-        const QStringList stems{collisionStem(source), QFileInfo(source).completeBaseName()};
+        const auto base = QFileInfo(source).completeBaseName();
+        const auto collision = collisionStem(source);
+        const auto sourceId = sourceKey(source);
+        if (!copies.contains(base.toCaseFolded()) && !copies.contains(collision.toCaseFolded())
+            && !versions.contains(versionPrefix(source, sourceId).toCaseFolded()))
+            continue;
+        const auto image = readImage(source);
+        if (image.isNull())
+            continue;
+        const auto pixels = imageFingerprint(image);
+        const QStringList stems{versionStem(source, pixels), collision, base};
         for (const auto &stem : stems) {
             const auto label = dir.filePath(labelName(stem));
             const auto name = imageName(stem);
             const auto key = stem.toCaseFolded();
-            const bool found = yolo ? QFileInfo::exists(label) : coco.images.contains(name);
+            const bool found = yolo ? QFileInfo::exists(label) : coco.images.contains(imageLookupKey(name));
             const auto copy = dir.filePath(name);
             if (used.contains(key) || !found || !QFileInfo(copy).isFile())
                 continue;
-            if (image.isNull())
-                image = readImage(source);
-            if (!matchesImage(copy, image))
+            const auto picture = readImage(copy);
+            const auto owner = picture.text(sourceText);
+            if ((!owner.isEmpty() && owner != sourceId) || !samePixels(picture, image))
                 continue;
+            // Older exports have no source identity. Only restore an unambiguous
+            // bare filename within the current input, or a path-specific legacy name.
+            if (owner.isEmpty() && stem == base) {
+                const auto siblings = byStem.value(key);
+                if (std::any_of(siblings.cbegin(), siblings.cend(), [&](const auto &path) {
+                    return path != source && samePixels(readImage(path), image);
+                }))
+                    continue;
+            }
 
             QVector<Annotation> boxes;
             const bool ok = yolo ? readYolo(label, catalog.names, image.size(), boxes)
@@ -142,12 +173,19 @@ bool Output::restore(const QStringList &paths, SavedBoxes &saved, const std::ato
                 return false;
             }
             used.insert(key);
-            names_.insert(source, stem);
-            saved.insert(source, std::move(boxes));
+            const bool needsSourceConfirmation = owner.isEmpty() && stem == base;
+            if (!needsSourceConfirmation)
+                names_.insert(source, stem);
+            saved.insert(source, {std::move(boxes), pixels, needsSourceConfirmation});
             break;
         }
     }
     if (classes_.isEmpty())
         classes_ = catalog.names;
     return true;
+}
+
+void Output::associateLegacyImage(const QString &source)
+{
+    names_.insert(source, QFileInfo(source).completeBaseName());
 }

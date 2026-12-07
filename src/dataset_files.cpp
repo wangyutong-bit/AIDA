@@ -8,6 +8,17 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 
+QByteArray imageFingerprint(const QImage &image)
+{
+    if (image.isNull())
+        return {};
+    const auto pixels = image.convertToFormat(QImage::Format_ARGB32);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(QByteArray::number(pixels.width()) + 'x' + QByteArray::number(pixels.height()) + ':');
+    hash.addData(QByteArrayView(reinterpret_cast<const char *>(pixels.constBits()), pixels.sizeInBytes()));
+    return hash.result();
+}
+
 namespace DatasetFiles {
 QString dataPath(const QDir &dir, DatasetFormat format)
 {
@@ -18,10 +29,35 @@ QString imageName(const QString &stem) { return QStringLiteral("images/%1.png").
 
 QString labelName(const QString &stem) { return QStringLiteral("labels/%1.txt").arg(stem); }
 
+QString imageLookupKey(const QString &name)
+{
+#ifdef Q_OS_WIN
+    return name.toCaseFolded();
+#else
+    return name;
+#endif
+}
+
 QString collisionStem(const QString &source)
 {
     const auto hash = QCryptographicHash::hash(source.toUtf8(), QCryptographicHash::Sha256).toHex().left(12);
     return QFileInfo(source).completeBaseName().left(200) + u'_' + QString::fromLatin1(hash);
+}
+
+QString sourceKey(const QString &source)
+{
+    const auto path = imageLookupKey(QDir::cleanPath(QFileInfo(source).absoluteFilePath()));
+    return QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+QString versionPrefix(const QString &source, const QString &sourceId)
+{
+    return QFileInfo(source).completeBaseName().left(120) + u'_' + sourceId.left(12);
+}
+
+QString versionStem(const QString &source, const QByteArray &pixels)
+{
+    return versionPrefix(source, sourceKey(source)) + u'_' + QString::fromLatin1(pixels.toHex().left(16));
 }
 
 bool readCatalog(const QDir &dir, DatasetFormat format, Catalog &catalog, QString *error)
@@ -81,9 +117,9 @@ bool readCatalog(const QDir &dir, DatasetFormat format, Catalog &catalog, QStrin
     return true;
 }
 
-bool matchesImage(const QString &path, const QImage &image)
+bool samePixels(const QImage &a, const QImage &b)
 {
-    return !image.isNull()
-        && readImage(path).convertToFormat(QImage::Format_ARGB32) == image.convertToFormat(QImage::Format_ARGB32);
+    return !a.isNull() && !b.isNull()
+        && a.convertToFormat(QImage::Format_ARGB32) == b.convertToFormat(QImage::Format_ARGB32);
 }
 }

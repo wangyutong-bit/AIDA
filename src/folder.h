@@ -10,6 +10,7 @@ public:
 
     struct Frame {
         QString path;
+        QByteArray pixels;
         Session session;
         State state = State::Idle;
         Notice error;
@@ -35,8 +36,9 @@ public:
     void retry();
     void manual();
 
-    int wanted() const;
+    int wanted(bool currentReadable) const;
     int job() const { return job_; }
+    Frame &jobFrame() { return frames_[job_]; }
     const QString &start(int index);
     void cancel();
     void complete(const QVector<Annotation> &boxes);

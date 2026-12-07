@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -44,7 +45,7 @@ void choose(QFileDialog *dialog, const QString &path)
 }
 
 bool openTask(Window &window, bool batch, const QString &source, const QString &output, const QString &format,
-              const QString &labels, CancelAt cancel, bool validate)
+              const QString &labels, CancelAt cancel, bool validate, LegacySource legacy)
 {
     bool accepted = false;
     QTimer timer;
@@ -59,6 +60,13 @@ bool openTask(Window &window, bool batch, const QString &source, const QString &
                     accepted = true;
                 choose(picker, destination ? output : source);
             }
+        } else if (auto *message = qobject_cast<QMessageBox *>(dialog);
+                   message && message->standardButtons().testFlag(QMessageBox::Yes)
+                   && message->windowTitle() == L::tr("Restore Annotations")) {
+            const auto answer = legacy == LegacySource::Original ? QMessageBox::Yes
+                : legacy == LegacySource::Different ? QMessageBox::No : QMessageBox::Cancel;
+            accepted = answer != QMessageBox::Cancel;
+            message->button(answer)->click();
         } else if (dialog && !qobject_cast<QProgressDialog *>(dialog)) {
             auto *field = dialog->findChild<QPlainTextEdit *>("folderClasses");
             auto *formats = dialog->findChild<QComboBox *>("outputFormat");

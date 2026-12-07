@@ -10,7 +10,12 @@
 #include <atomic>
 
 enum class DatasetFormat { Yolo, Coco };
-using SavedBoxes = QHash<QString, QVector<Annotation>>;
+struct SavedImage {
+    QVector<Annotation> boxes;
+    QByteArray pixels;
+    bool needsSourceConfirmation = false;
+};
+using SavedBoxes = QHash<QString, SavedImage>;
 
 class Output {
 public:
@@ -23,6 +28,7 @@ public:
     static QList<DatasetFormat> existing(const QString &directory);
     bool check(QString *error) const;
     bool restore(const QStringList &paths, SavedBoxes &saved, const std::atomic_bool &stop, QString *error);
+    void associateLegacyImage(const QString &source);
     bool save(const QString &source, const QImage &image, const QVector<Annotation> &boxes, QString *error);
 
 private:
@@ -38,6 +44,7 @@ struct DatasetImage {
 };
 
 QImage readImage(const QString &path, QString *error = nullptr);
+QByteArray imageFingerprint(const QImage &image);
 
 // An export is published as a new directory only after every file is written.
 bool exportDataset(const QString &destination, const QString &imageName, const QImage &image,

@@ -16,7 +16,8 @@ bool Window::waiting() const
 
 bool Window::canAdvance() const
 {
-    return folder_.index() + 1 < folder_.count() && doc().isSaved() && !waiting();
+    return folder_.index() + 1 < folder_.count()
+        && (!frameError_.isEmpty() || (doc().isSaved() && !waiting()));
 }
 
 bool Window::canSave() const
