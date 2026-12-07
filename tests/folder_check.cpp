@@ -8,6 +8,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -485,14 +486,14 @@ void FolderCheck::canvasGestures()
     QCOMPARE(selected.size(), 1);
     QCOMPARE(selected.front().front().toInt(), 0);
 
-    const auto drag = [&canvas](QPoint start, QPoint end) {
-        QTest::mousePress(&canvas, Qt::LeftButton, {}, start);
+    const auto drag = [&canvas](QPoint start, QPoint end, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QTest::mousePress(&canvas, Qt::LeftButton, modifiers, start);
         movePointer(canvas, end, Qt::LeftButton);
-        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, end);
+        QTest::mouseRelease(&canvas, Qt::LeftButton, modifiers, end);
     };
     drag(QPoint(9, 10), body);
     QVERIFY(drawn.isEmpty() && moved.isEmpty());
-    drag(body, inside);
+    drag(body, inside, Qt::ShiftModifier);
     QCOMPARE(drawn.size(), 1);
     QVERIFY(moved.isEmpty());
     QVERIFY(existing.contains(drawn.front().front().toRectF()));
@@ -515,11 +516,78 @@ void FolderCheck::canvasGestures()
     QCOMPARE(resized.topLeft(), existing.topLeft());
     QVERIFY(QLineF(resized.bottomRight(), QPointF(155, 94)).length() < 1);
 
+    drag(screenPoint(canvas, {160, 35}), screenPoint(canvas, {190, 62}));
+    QCOMPARE(drawn.size(), 2);
     QTest::mousePress(&canvas, Qt::LeftButton, {}, body);
     movePointer(canvas, inside, Qt::LeftButton);
     canvas.setImage(image);
     QTest::mouseRelease(&canvas, Qt::LeftButton, {}, inside);
-    QCOMPARE(drawn.size(), 1);
+    QCOMPARE(drawn.size(), 2);
+    QCOMPARE(moved.size(), 2);
+}
+
+void FolderCheck::canvasOverlap()
+{
+    Canvas canvas;
+    canvas.resize(600, 360);
+    canvas.setImage(QImage(imageSize, QImage::Format_RGB32));
+    canvas.show();
+    const Annotation large{QRectF(25, 20, 150, 75), "car", true};
+    const Annotation small{QRectF(27, 22, 25, 15), "person", true};
+    const QVector<QColor> colors{Qt::blue, Qt::green};
+    QSignalSpy selected(&canvas, &Canvas::selected);
+    QSignalSpy context(&canvas, &Canvas::editRequested);
+    const auto point = screenPoint(canvas, {27.5, 22.5});
+
+    canvas.setBoxes({large, small}, colors, {}, 0, Qt::green);
+    QTest::mouseClick(&canvas, Qt::LeftButton, {}, point);
+    QCOMPARE(selected.size(), 1);
+    QCOMPARE(selected.takeFirst().front().toInt(), 1);
+
+    canvas.setBoxes({small, large}, colors, {}, -1, Qt::green);
+    QTest::mouseClick(&canvas, Qt::LeftButton, {}, point);
+    QCOMPARE(selected.size(), 1);
+    QCOMPARE(selected.takeFirst().front().toInt(), 0);
+    canvas.setBoxes({small, large}, colors, {}, 1, Qt::green);
+    QContextMenuEvent rightClick(QContextMenuEvent::Mouse, point, canvas.mapToGlobal(point));
+    QApplication::sendEvent(&canvas, &rightClick);
+    QCOMPARE(context.size(), 1);
+    QCOMPARE(context.front().front().toInt(), 0);
+}
+
+void FolderCheck::canvasDragBox()
+{
+    Canvas canvas;
+    canvas.resize(600, 360);
+    canvas.setImage(QImage(imageSize, QImage::Format_RGB32));
+    const QRectF box(40, 25, 30, 20);
+    const QVector<Annotation> boxes{{box, "car", true}};
+    canvas.setBoxes(boxes, {Qt::blue}, {}, -1, Qt::green);
+    connect(&canvas, &Canvas::selected, &canvas, [&](int index) {
+        canvas.setBoxes(boxes, {Qt::blue}, {}, index, Qt::green);
+    });
+    canvas.show();
+    QSignalSpy drawn(&canvas, &Canvas::boxDrawn);
+    QSignalSpy moved(&canvas, &Canvas::boxMoved);
+    const auto start = screenPoint(canvas, box.center());
+    const auto end = screenPoint(canvas, {120, 75});
+    QTest::mousePress(&canvas, Qt::LeftButton, {}, start);
+    movePointer(canvas, end, Qt::LeftButton);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, {}, end);
+    QCOMPARE(drawn.size(), 0);
+    QCOMPARE(moved.size(), 1);
+    QCOMPARE(moved.front().front().toInt(), 0);
+    const auto translated = moved.front().at(1).toRectF();
+    QCOMPARE(translated.size(), box.size());
+    QVERIFY(QLineF(translated.center(), QPointF(120, 75)).length() < 1);
+
+    const auto outsideImage = QPoint(590, 350);
+    QTest::mousePress(&canvas, Qt::LeftButton, {}, start);
+    movePointer(canvas, outsideImage, Qt::LeftButton);
+    QTest::mouseRelease(&canvas, Qt::LeftButton, {}, outsideImage);
+    QCOMPARE(drawn.size(), 0);
+    QCOMPARE(moved.size(), 2);
+    QCOMPARE(moved.last().at(1).toRectF().bottomRight(), QPointF(240, 120));
 }
 
 int main(int argc, char **argv)

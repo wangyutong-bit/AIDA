@@ -39,13 +39,12 @@ ApiEditor::ApiEditor(VisionClient &vision, const VisionProfile &profile, QWidget
     url_ = new QLineEdit(config.address, this);
     url_->setObjectName(QStringLiteral("visionAddress"));
     form->addRow(L::tr("Endpoint URL"), url_);
-    if (!isNew) {
-        model_ = new QLineEdit(config.model, this);
-        model_->setObjectName(QStringLiteral("visionModel"));
-        form->addRow(L::tr("Model ID"), model_);
-        if (config.model.isEmpty())
-            model_->setFocus();
-    }
+    model_ = new QLineEdit(config.model, this);
+    model_->setObjectName(QStringLiteral("visionModel"));
+    form->addRow(L::tr("Model ID"), model_);
+    form->setRowVisible(model_, !isNew || provider() == VisionProvider::Compatible);
+    if (!isNew && config.model.isEmpty())
+        model_->setFocus();
     key_ = new QLineEdit(this);
     key_->setObjectName(QStringLiteral("visionKey"));
     key_->setEchoMode(QLineEdit::Password);
@@ -61,11 +60,15 @@ ApiEditor::ApiEditor(VisionClient &vision, const VisionProfile &profile, QWidget
     form->addRow(actions);
     connect(actions, &QDialogButtonBox::accepted, this, &ApiEditor::save);
     connect(actions, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(provider_, &QComboBox::currentIndexChanged, this, [this] {
+    connect(provider_, &QComboBox::currentIndexChanged, this, [this, form, isNew] {
         const auto config = providerDefaults(provider());
         url_->setText(config.address);
-        if (model_)
-            model_->setText(config.model);
+        model_->setText(config.model);
+        if (isNew) {
+            form->setRowVisible(model_, provider() == VisionProvider::Compatible);
+            form->activate();
+            resize(width(), sizeHint().height());
+        }
         key_->clear();
         showKeyHint();
     });
@@ -75,8 +78,7 @@ ApiEditor::ApiEditor(VisionClient &vision, const VisionProfile &profile, QWidget
         static_cast<QLabel *>(form->labelForField(name_))->setText(L::tr("Profile Name"));
         static_cast<QLabel *>(form->labelForField(provider_))->setText(L::tr("Provider"));
         static_cast<QLabel *>(form->labelForField(url_))->setText(L::tr("Endpoint URL"));
-        if (model_)
-            static_cast<QLabel *>(form->labelForField(model_))->setText(L::tr("Model ID"));
+        static_cast<QLabel *>(form->labelForField(model_))->setText(L::tr("Model ID"));
         provider_->setAccessibleName(L::tr("Provider"));
         const QSignalBlocker blocked(provider_);
         for (int index = 0; index < provider_->count(); ++index)
@@ -101,9 +103,8 @@ void ApiEditor::showKeyHint()
 
 void ApiEditor::save()
 {
-    const auto model = model_ ? model_->text() : providerDefaults(provider()).model;
     const auto error = vision_.saveProfile({profile_.id, name_->text(),
-        {provider(), url_->text(), model}}, key_->text());
+        {provider(), url_->text(), model_->text()}}, key_->text());
     if (error.isEmpty()) {
         accept();
     } else {

@@ -47,7 +47,7 @@ private:
     QRectF screenRect(const QRectF &rect) const;
     bool onImage(const QPointF &screen) const;
     void updateCursor(const QPointF &screen);
-    bool startResize(const QPointF &screen);
+    bool startResize(const QPointF &screen, int hitBox);
     int hit(const QPointF &point) const;
     bool visible(int index) const;
 
@@ -61,6 +61,7 @@ private:
     double zoom_ = 1.0;
     QPointF pan_;
     Drag drag_ = Drag::None;
+    bool moveStarted_ = false;
     QPointF start_;
     QPointF anchor_;
     QRectF source_;

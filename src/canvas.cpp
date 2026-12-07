@@ -101,12 +101,19 @@ QRectF Canvas::screenRect(const QRectF &rect) const
 
 int Canvas::hit(const QPointF &point) const
 {
-    if (visible(selected_) && boxes_[selected_].bounds.contains(point))
-        return selected_;
-    for (int index = int(boxes_.size()) - 1; index >= 0; --index)
-        if (visible(index) && boxes_[index].bounds.contains(point))
-            return index;
-    return -1;
+    int best = -1;
+    double bestArea = 0;
+    for (int index = int(boxes_.size()) - 1; index >= 0; --index) {
+        const auto &bounds = boxes_[index].bounds;
+        if (!visible(index) || !bounds.contains(point))
+            continue;
+        const double area = bounds.width() * bounds.height();
+        if (best < 0 || area < bestArea || (area == bestArea && index == selected_)) {
+            best = index;
+            bestArea = area;
+        }
+    }
+    return best;
 }
 
 bool Canvas::visible(int index) const

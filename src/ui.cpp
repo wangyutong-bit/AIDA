@@ -211,6 +211,7 @@ QString Ui::style()
         QMenu[aidaMenu="true"] { padding: 7px; border: none; background: transparent; }
         QMenu::item { padding: 8px 14px; border-radius: 5px; }
         QMenu#openMenu::item { padding: 9px 14px 9px 9px; }
+        QMenu#openMenu::icon { position: relative; left: 6px; }
         QMenu#languageOptions::item { padding-right: 30px; }
         QMenu::item:selected { background: #ecedf1; color: #252239; }
         QMenu::item:disabled { color: #707488; }

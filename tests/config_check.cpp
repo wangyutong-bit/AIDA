@@ -2,6 +2,7 @@
 #include "mock_vision.h"
 #include "window_driver.h"
 
+#include "../src/api_editor.h"
 #include "../src/vision_legacy.h"
 #include "../src/window.h"
 
@@ -138,6 +139,37 @@ void FolderCheck::aiConfig()
     qwen.reply(1, {});
 }
 
+void FolderCheck::newCustomProfile()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    VisionClient client(nullptr, dir.filePath("aida-config.json"));
+    ApiEditor editor(client, {}, nullptr);
+    editor.show();
+    auto *provider = editor.findChild<QComboBox *>("visionProvider");
+    auto *model = editor.findChild<QLineEdit *>("visionModel");
+    QVERIFY(provider && model && model->isHidden());
+    const int builtIn = provider->currentIndex();
+    const int custom = provider->findData(static_cast<int>(VisionProvider::Compatible));
+    QVERIFY(custom >= 0);
+    provider->setCurrentIndex(custom);
+    QVERIFY(model->isVisible());
+    provider->setCurrentIndex(builtIn);
+    QVERIFY(model->isHidden());
+    provider->setCurrentIndex(custom);
+    editor.findChild<QLineEdit *>("visionProfileName")->setText("Custom vision");
+    editor.findChild<QLineEdit *>("visionAddress")->setText("http://localhost:8080/v1");
+    editor.findChild<QLineEdit *>("visionKey")->setText("fixture-key");
+    model->setText("custom-vision-v1");
+    editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+    QCOMPARE(editor.result(), static_cast<int>(QDialog::Accepted));
+    QCOMPARE(client.profiles().size(), 1);
+    const auto profile = client.profiles().front();
+    QCOMPARE(profile.config.model, QStringLiteral("custom-vision-v1"));
+    QCOMPARE(client.activateProfile(profile.id), QString{});
+    QVERIFY(client.configured());
+}
+
 void FolderCheck::aiConfigMigration()
 {
     QTemporaryDir dir;
@@ -271,7 +303,8 @@ void FolderCheck::aiConfigPrefetch()
                 auto *model = editor->findChild<QLineEdit *>("visionModel");
                 auto *key = editor->findChild<QLineEdit *>("visionKey");
                 auto *actions = editor->findChild<QDialogButtonBox *>();
-                if (provider && name && url && !model && key && actions && key->echoMode() == QLineEdit::Password) {
+                if (provider && name && url && model && model->isHidden()
+                    && key && actions && key->echoMode() == QLineEdit::Password) {
                     provider->setCurrentIndex(provider->findData(static_cast<int>(VisionProvider::Compatible)));
                     name->setText(QStringLiteral("自建 Qwen"));
                     url->setText(second.url());

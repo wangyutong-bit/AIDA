@@ -70,11 +70,14 @@ void Canvas::leaveEvent(QEvent *event)
     updateCursor(QPointF(-1, -1));
 }
 
-bool Canvas::startResize(const QPointF &screen)
+bool Canvas::startResize(const QPointF &screen, int hitBox)
 {
     if (!visible(selected_))
         return false;
     const auto &bounds = boxes_[selected_].bounds;
+    if (hitBox >= 0 && hitBox != selected_ && bounds != boxes_[hitBox].bounds
+        && bounds.contains(boxes_[hitBox].bounds))
+        return false;
     const auto vertices = corners(bounds);
     const auto handles = corners(screenRect(bounds));
     for (int i = 0; i < 4; ++i) {
@@ -104,14 +107,22 @@ void Canvas::mousePressEvent(QMouseEvent *event)
 
     setFocus();
     start_ = clamp(imagePoint(screen));
-    const bool moving = moveReady_ && visible(selected_) && boxes_[selected_].bounds.contains(start_);
+    const bool forceDraw = event->modifiers().testFlag(Qt::ShiftModifier);
+    const bool explicitMove = moveReady_ && visible(selected_) && boxes_[selected_].bounds.contains(start_);
     moveReady_ = false;
-    if (moving) {
-        preview_ = source_ = boxes_[selected_].bounds;
-        drag_ = Drag::Move;
-    } else if (!startResize(screen)) {
-        preview_ = QRectF(start_, start_);
-        drag_ = Drag::Draw;
+    const int target = forceDraw ? -1 : explicitMove ? selected_ : hit(start_);
+    const bool resize = !forceDraw && !explicitMove && startResize(screen, target);
+    if (!resize) {
+        if (target >= 0) {
+            selected_ = target;
+            preview_ = source_ = boxes_[target].bounds;
+            moveStarted_ = false;
+            drag_ = Drag::Move;
+            emit selected(target);
+        } else {
+            preview_ = QRectF(start_, start_);
+            drag_ = Drag::Draw;
+        }
     }
     updateCursor(screen);
     update();
@@ -135,6 +146,11 @@ void Canvas::mouseMoveEvent(QMouseEvent *event)
         preview_ = QRectF(anchor_, clamp(point)).normalized();
         break;
     case Drag::Move: {
+        if (!moveStarted_) {
+            if ((screen - (origin() + start_ * scale())).manhattanLength() < QApplication::startDragDistance())
+                return;
+            moveStarted_ = true;
+        }
         const auto moved = source_.translated(point - start_);
         preview_.moveTopLeft({qBound(0.0, moved.left(), image_.width() - source_.width()),
                               qBound(0.0, moved.top(), image_.height() - source_.height())});

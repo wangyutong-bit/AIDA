@@ -33,9 +33,9 @@
 | --- | --- |
 | Save current image | `Ctrl+S` |
 | Previous / Next image | `←` / `→` |
-| Draw a box | Left-drag directly on the image |
+| Draw a box | Left-drag from an unmarked area, or hold `Shift` while dragging to start inside an existing box |
 | Cancel drawing | Press `Esc` during the drag |
-| Move a box | Right-click the box, choose **Move Box**, and drag it |
+| Move a box | Left-drag from inside the box. Where boxes overlap, the smaller box takes priority |
 | Resize a box | Select the box and drag one of its corners |
 | Edit selected box | Right-click a box on the canvas or an entry in the annotation list |
 
@@ -81,7 +81,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 All provider URLs are editable. Custom endpoints accept either a base URL (e.g., `https://example.com/v1`) or a full completions endpoint URL, and must support `image_url` messages with Base64 data URLs. Cloud endpoints require HTTPS; loopback addresses also support HTTP.
 
-Built-in providers use their preset model when you create a profile. For a custom endpoint, save the profile, use **Set Model** to enter its model ID, and then enable it.
+Built-in providers use their preset model when you create a profile. For a custom endpoint, enter its **Model ID** when creating the profile, save it, and then enable it.
 
 Custom endpoints can return JSON in the Chat Completions response content using the following schema, where `bbox_2d` follows `[x_min, y_min, x_max, y_max]` normalized to `0–1000` relative to the full image:
 
