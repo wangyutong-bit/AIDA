@@ -27,6 +27,7 @@ private slots:
     void singleRetryAndEdit();
     void scrollBar();
     void aiConfig();
+    void newCustomProfile_data();
     void newCustomProfile();
     void aiConfigMigration();
     void aiConfigErrors();
@@ -37,6 +38,7 @@ private slots:
     void canvasGestures();
     void canvasOverlap();
     void canvasDragBox();
+    void drawBoxShortcut();
 
 private:
     bool setup(MockVision &server);

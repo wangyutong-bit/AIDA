@@ -204,8 +204,16 @@
             <translation>无法写入配置目录，请检查路径和写入权限。</translation>
         </message>
         <message>
-            <source>Custom (OpenAI-compatible)</source>
-            <translation>自定义（OpenAI 兼容）</translation>
+            <source>Custom</source>
+            <translation>自定义</translation>
+        </message>
+        <message>
+            <source>SiliconFlow</source>
+            <translation>硅基流动</translation>
+        </message>
+        <message>
+            <source>API Format</source>
+            <translation>接口协议</translation>
         </message>
         <message>
             <source>Delete</source>

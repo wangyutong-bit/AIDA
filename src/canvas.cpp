@@ -41,6 +41,7 @@ void Canvas::setImage(const QImage &image)
     image_ = image;
     drag_ = Drag::None;
     moveReady_ = false;
+    drawReady_ = false;
     preview_ = {};
     fit();
 }
@@ -174,7 +175,7 @@ void Canvas::paintEvent(QPaintEvent *)
         painter.setPen(ink(color));
         painter.drawText(tag.adjusted(6, 0, -6, 0), Qt::AlignVCenter,
                          painter.fontMetrics().elidedText(label, Qt::ElideRight, nameWidth - 12));
-        if (current && drag_ != Drag::Draw && !moveReady_) {
+        if (current && drag_ != Drag::Draw && !moveReady_ && !drawReady_) {
             painter.setPen(QPen(QColor("#142021"), 1));
             painter.setBrush(color);
             for (const QPointF &corner : corners(outline))

@@ -40,18 +40,32 @@ void Canvas::moveSelected()
 {
     if (!visible(selected_))
         return;
+    drawReady_ = false;
     moveReady_ = true;
     setFocus();
     updateCursor(mapFromGlobal(QCursor::pos()));
     update();
 }
 
+bool Canvas::armDrawing()
+{
+    if (image_.isNull() || drag_ != Drag::None)
+        return false;
+    moveReady_ = false;
+    drawReady_ = true;
+    setFocus();
+    updateCursor(mapFromGlobal(QCursor::pos()));
+    update();
+    return true;
+}
+
 bool Canvas::cancelGesture()
 {
-    if (drag_ == Drag::None && !moveReady_)
+    if (drag_ == Drag::None && !moveReady_ && !drawReady_)
         return false;
     drag_ = Drag::None;
     moveReady_ = false;
+    drawReady_ = false;
     preview_ = {};
     updateCursor(mapFromGlobal(QCursor::pos()));
     update();
@@ -107,11 +121,10 @@ void Canvas::mousePressEvent(QMouseEvent *event)
 
     setFocus();
     start_ = clamp(imagePoint(screen));
-    const bool forceDraw = event->modifiers().testFlag(Qt::ShiftModifier);
     const bool explicitMove = moveReady_ && visible(selected_) && boxes_[selected_].bounds.contains(start_);
     moveReady_ = false;
-    const int target = forceDraw ? -1 : explicitMove ? selected_ : hit(start_);
-    const bool resize = !forceDraw && !explicitMove && startResize(screen, target);
+    const int target = drawReady_ ? -1 : explicitMove ? selected_ : hit(start_);
+    const bool resize = !drawReady_ && !explicitMove && startResize(screen, target);
     if (!resize) {
         if (target >= 0) {
             selected_ = target;
@@ -182,8 +195,10 @@ void Canvas::mouseReleaseEvent(QMouseEvent *event)
     if (completed == Drag::Draw) {
         const auto pixels = screenRect(bounds);
         if ((screen - (origin() + start_ * scale())).manhattanLength() < QApplication::startDragDistance()) {
-            emit selected(hit(start_));
+            if (!drawReady_)
+                emit selected(hit(start_));
         } else if (valid && pixels.width() >= 4 && pixels.height() >= 4) {
+            drawReady_ = false;
             emit boxDrawn(bounds);
         }
     } else if (valid && bounds != source_) {

@@ -5,12 +5,16 @@
 #include <QString>
 #include <QVector>
 
-enum class VisionProvider { DashScope, OpenAI, Gemini, Compatible };
+enum class VisionProvider { DashScope, OpenAI, Gemini, Compatible, Anthropic, OpenRouter, SiliconFlow };
+enum class VisionApi { OpenAIChat, AnthropicMessages, Gemini };
 
 struct VisionConfig {
     VisionProvider provider = VisionProvider::DashScope;
     QString address;
     QString model;
+    VisionApi customApi = VisionApi::OpenAIChat;
+
+    VisionApi api() const;
 };
 
 struct VisionProfile {
@@ -20,6 +24,7 @@ struct VisionProfile {
 };
 
 QString providerName(VisionProvider provider);
+QString apiName(VisionApi api);
 VisionConfig providerDefaults(VisionProvider provider);
 
 struct StoredProfile {

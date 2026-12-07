@@ -19,7 +19,30 @@
 
 namespace {
 const QStringList providers{QStringLiteral("dashscope"), QStringLiteral("openai"),
-                            QStringLiteral("gemini"), QStringLiteral("compatible")};
+                            QStringLiteral("gemini"), QStringLiteral("compatible"),
+                            QStringLiteral("anthropic"), QStringLiteral("openrouter"), QStringLiteral("siliconflow")};
+const auto openAiFormat = QStringLiteral("openai");
+const auto anthropicFormat = QStringLiteral("anthropic");
+}
+
+VisionApi VisionConfig::api() const
+{
+    switch (provider) {
+    case VisionProvider::Compatible: return customApi;
+    case VisionProvider::Anthropic: return VisionApi::AnthropicMessages;
+    case VisionProvider::Gemini: return VisionApi::Gemini;
+    default: return VisionApi::OpenAIChat;
+    }
+}
+
+QString apiName(VisionApi api)
+{
+    switch (api) {
+    case VisionApi::OpenAIChat: return QStringLiteral("OpenAI Chat Completions");
+    case VisionApi::AnthropicMessages: return QStringLiteral("Anthropic Messages");
+    case VisionApi::Gemini: return QStringLiteral("Gemini generateContent");
+    }
+    return {};
 }
 
 QString VisionProfiles::defaultPath()
@@ -74,17 +97,25 @@ bool VisionProfiles::read(const QByteArray &data)
         const auto url = item.value(QStringLiteral("url"));
         const auto model = item.value(QStringLiteral("modelId"));
         const auto secret = item.value(QStringLiteral("keyDpapi"));
-        const auto provider = providers.indexOf(item.value(QStringLiteral("provider")).toString());
-        if (id.trimmed().isEmpty() || ids.contains(id) || name.trimmed().isEmpty() || provider < 0
+        const auto providerIndex = providers.indexOf(item.value(QStringLiteral("provider")).toString());
+        if (id.trimmed().isEmpty() || ids.contains(id) || name.trimmed().isEmpty() || providerIndex < 0
             || !url.isString() || !model.isString() || (!secret.isUndefined() && !secret.isString()))
             return false;
         const auto key = QByteArray::fromBase64Encoding(secret.toString().toLatin1(),
                                                       QByteArray::AbortOnBase64DecodingErrors);
         if (!key)
             return false;
+        const auto provider = static_cast<VisionProvider>(providerIndex);
+        VisionConfig config{provider, url.toString(), model.toString()};
+        const auto format = item.value(QStringLiteral("apiFormat"));
+        if (provider == VisionProvider::Compatible && !format.isUndefined()) {
+            if (format.toString() == anthropicFormat)
+                config.customApi = VisionApi::AnthropicMessages;
+            else if (format.toString() != openAiFormat)
+                return false;
+        }
         ids.insert(id);
-        entries.append({{id, name, {static_cast<VisionProvider>(provider), url.toString(), model.toString()}},
-                        key.decoded, {}});
+        entries.append({{id, name, config}, key.decoded, {}});
     }
     if (!active.toString().isEmpty() && !ids.contains(active.toString()))
         return false;
@@ -108,6 +139,9 @@ QString VisionProfiles::write(const QVector<StoredProfile> &profiles, const QStr
         QJsonObject item{{QStringLiteral("id"), profile.id}, {QStringLiteral("name"), profile.name},
                          {QStringLiteral("provider"), providers.at(static_cast<int>(profile.config.provider))},
                          {QStringLiteral("url"), profile.config.address}, {QStringLiteral("modelId"), profile.config.model}};
+        if (profile.config.provider == VisionProvider::Compatible)
+            item.insert(QStringLiteral("apiFormat"), profile.config.api() == VisionApi::AnthropicMessages
+                ? anthropicFormat : openAiFormat);
         if (!entry.encryptedKey.isEmpty())
             item.insert(QStringLiteral("keyDpapi"), QString::fromLatin1(entry.encryptedKey.toBase64()));
         array.append(item);
@@ -224,14 +258,16 @@ QString VisionProfiles::save(VisionProfile profile, const QString &password)
     if (profile.config.model.isEmpty() && !mayOmitModel)
         return L::tr("Enter a model ID.");
     const auto provider = static_cast<int>(profile.config.provider);
-    if (provider < 0 || provider >= providers.size() || Protocol::url(profile.config).isEmpty())
+    if (provider < 0 || provider >= providers.size() || Protocol::url(profile.config).isEmpty()
+        || (profile.config.provider == VisionProvider::Compatible && profile.config.api() != VisionApi::OpenAIChat
+            && profile.config.api() != VisionApi::AnthropicMessages))
         return L::tr("Enter a valid endpoint URL and model ID.");
 
     const StoredProfile *previous = find(profile.id);
     if (!profile.id.isEmpty() && !previous)
         return L::tr("Could not find this profile.");
     const bool sameEndpoint = previous && previous->profile.config.provider == profile.config.provider
-        && previous->profile.config.address == profile.config.address;
+        && previous->profile.config.address == profile.config.address && previous->profile.config.api() == profile.config.api();
     if (profile.id.isEmpty())
         profile.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     StoredProfile entry{profile, {}, {}};

@@ -22,8 +22,11 @@ QByteArray protectKey(const VisionProfile &profile, const QByteArray &bytes, boo
 {
     if (bytes.isEmpty())
         return {};
-    const QByteArray binding = QByteArray::number(static_cast<int>(profile.config.provider)) + '\n'
+    QByteArray binding = QByteArray::number(static_cast<int>(profile.config.provider)) + '\n'
         + profile.id.toUtf8() + '\n' + profile.config.address.toUtf8();
+    // Keep existing OpenAI-compatible profiles readable with their original binding.
+    if (profile.config.provider == VisionProvider::Compatible && profile.config.api() == VisionApi::AnthropicMessages)
+        binding += "\nanthropic";
     DATA_BLOB input{static_cast<DWORD>(bytes.size()), reinterpret_cast<BYTE *>(const_cast<char *>(bytes.constData()))};
     DATA_BLOB entropy{static_cast<DWORD>(binding.size()), reinterpret_cast<BYTE *>(const_cast<char *>(binding.constData()))};
     DATA_BLOB output{};
@@ -65,6 +68,12 @@ QString defaultAddress(VisionProvider provider)
         return QStringLiteral("https://api.openai.com/v1");
     case VisionProvider::Gemini:
         return QStringLiteral("https://generativelanguage.googleapis.com/v1beta");
+    case VisionProvider::Anthropic:
+        return QStringLiteral("https://api.anthropic.com/v1");
+    case VisionProvider::OpenRouter:
+        return QStringLiteral("https://openrouter.ai/api/v1");
+    case VisionProvider::SiliconFlow:
+        return QStringLiteral("https://api.siliconflow.cn/v1");
     case VisionProvider::Compatible:
         return {};
     }
@@ -79,7 +88,10 @@ QString providerName(VisionProvider provider)
     case VisionProvider::DashScope: return L::tr("Alibaba Cloud Bailian");
     case VisionProvider::OpenAI: return QStringLiteral("OpenAI");
     case VisionProvider::Gemini: return QStringLiteral("Google Gemini");
-    case VisionProvider::Compatible: return L::tr("Custom (OpenAI-compatible)");
+    case VisionProvider::Compatible: return L::tr("Custom");
+    case VisionProvider::Anthropic: return QStringLiteral("Anthropic");
+    case VisionProvider::OpenRouter: return QStringLiteral("OpenRouter");
+    case VisionProvider::SiliconFlow: return L::tr("SiliconFlow");
     }
     return {};
 }
@@ -96,6 +108,15 @@ VisionConfig providerDefaults(VisionProvider provider)
         break;
     case VisionProvider::Gemini:
         config.model = QStringLiteral("gemini-3.6-flash");
+        break;
+    case VisionProvider::Anthropic:
+        config.model = QStringLiteral("claude-haiku-4-5-20251001");
+        break;
+    case VisionProvider::OpenRouter:
+        config.model = QStringLiteral("qwen/qwen3-vl-32b-instruct");
+        break;
+    case VisionProvider::SiliconFlow:
+        config.model = QStringLiteral("Qwen/Qwen3-VL-32B-Instruct");
         break;
     case VisionProvider::Compatible:
         break;
@@ -135,6 +156,9 @@ QByteArray VisionKeys::environment(const VisionConfig &config)
     case VisionProvider::DashScope: return qgetenv("DASHSCOPE_API_KEY").trimmed();
     case VisionProvider::OpenAI: return qgetenv("OPENAI_API_KEY").trimmed();
     case VisionProvider::Gemini: return qgetenv("GEMINI_API_KEY").trimmed();
+    case VisionProvider::Anthropic: return qgetenv("ANTHROPIC_API_KEY").trimmed();
+    case VisionProvider::OpenRouter: return qgetenv("OPENROUTER_API_KEY").trimmed();
+    case VisionProvider::SiliconFlow: return qgetenv("SILICONFLOW_API_KEY").trimmed();
     case VisionProvider::Compatible: return {};
     }
     return {};

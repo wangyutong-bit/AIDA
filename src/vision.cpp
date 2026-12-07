@@ -251,19 +251,23 @@ void VisionClient::translate(const QStringList &labels, std::function<void(const
 
 void VisionClient::post(const QJsonObject &body, std::function<void(const Response &)> finish)
 {
-    const auto provider = config_.provider;
+    const auto api = config_.api();
     const auto key = apiKey_;
     QNetworkRequest http(Protocol::url(config_));
     http.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    if (provider == VisionProvider::Gemini)
+    if (api == VisionApi::Gemini) {
         http.setRawHeader("x-goog-api-key", key);
-    else
+    } else if (api == VisionApi::AnthropicMessages) {
+        http.setRawHeader("x-api-key", key);
+        http.setRawHeader("anthropic-version", "2023-06-01");
+    } else {
         http.setRawHeader("Authorization", "Bearer " + key);
+    }
     http.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     http.setTransferTimeout(180000);
     auto *reply = network_.post(http, QJsonDocument(body).toJson(QJsonDocument::Compact));
     active_ = reply;
-    connect(reply, &QNetworkReply::finished, this, [this, reply, provider, key, finish = std::move(finish)] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, api, key, finish = std::move(finish)] {
         reply->deleteLater();
         if (active_ != reply)
             return;
@@ -283,8 +287,8 @@ void VisionClient::post(const QJsonObject &body, std::function<void(const Respon
             finish({{}, {QT_TRANSLATE_NOOP("L", "AI request failed. %1"), {detail.simplified().left(240)}}, {}});
             return;
         }
-        const auto completion = document.isArray()
-            ? Protocol::Reply{QString::fromUtf8(raw), false} : Protocol::reply(response, provider);
+        const auto completion = document.isArray() && api == VisionApi::OpenAIChat
+            ? Protocol::Reply{QString::fromUtf8(raw), false} : Protocol::reply(response, api);
         auto details = completion.text.trimmed();
         if (details.isEmpty())
             details = QString::fromUtf8(raw).trimmed();

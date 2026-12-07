@@ -213,8 +213,10 @@ bool Window::eventFilter(QObject *object, QEvent *event)
     const auto *key = static_cast<QKeyEvent *>(event);
     if (key->key() == Qt::Key_Escape && canvas_->cancelGesture())
         return true;
-    if (folder_.active() && key->modifiers() == Qt::NoModifier && !qobject_cast<const QLineEdit *>(widget)) {
-        if (key->key() == Qt::Key_Left || key->key() == Qt::Key_Right) {
+    if (key->modifiers() == Qt::NoModifier && !qobject_cast<const QLineEdit *>(widget)) {
+        if (key->key() == Qt::Key_W && !key->isAutoRepeat() && canvas_->armDrawing())
+            return true;
+        if (folder_.active() && (key->key() == Qt::Key_Left || key->key() == Qt::Key_Right)) {
             stepImage(key->key() == Qt::Key_Left ? -1 : 1);
             return true;
         }

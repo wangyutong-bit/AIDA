@@ -14,6 +14,8 @@ public:
 
 private:
     VisionProvider provider() const;
+    VisionApi api() const;
+    void showApi(VisionApi api);
     void showKeyHint();
     void save();
 
@@ -21,6 +23,7 @@ private:
     const VisionProfile profile_;
     const bool storedKey_;
     Combo *provider_;
+    Combo *api_;
     QLineEdit *name_;
     QLineEdit *url_;
     QLineEdit *model_;

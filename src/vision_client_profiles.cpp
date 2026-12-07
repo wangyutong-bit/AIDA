@@ -51,7 +51,7 @@ void VisionClient::loadActive(bool selectionChanged)
     const auto config = entry ? entry->profile.config : VisionConfig{};
     const auto key = entry ? profiles_.key(*entry) : QByteArray{};
     if (!selectionChanged && config.provider == config_.provider && config.address == config_.address
-        && config.model == config_.model && key == apiKey_)
+        && config.model == config_.model && config.api() == config_.api() && key == apiKey_)
         return;
     cancel();
     config_ = config;

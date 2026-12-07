@@ -56,10 +56,15 @@ void MockVision::receive(QTcpSocket *socket, QByteArray &bytes)
             length = line.mid(15).trimmed().toInt();
         if (line.toLower().startsWith("authorization:"))
             request.authorization = line.mid(14).trimmed();
+        if (line.toLower().startsWith("x-api-key:"))
+            request.anthropicKey = line.mid(10).trimmed();
+        if (line.toLower().startsWith("anthropic-version:"))
+            request.anthropicVersion = line.mid(18).trimmed();
     }
     if (bytes.size() < end + 4 + length)
         return;
     const auto body = QJsonDocument::fromJson(bytes.mid(end + 4, length)).object();
+    request.body = body;
     bytes.clear();
     request.model = body.value("model").toString();
     const auto parts = body.value("messages").toArray().first().toObject().value("content").toArray();
@@ -68,7 +73,9 @@ void MockVision::receive(QTcpSocket *socket, QByteArray &bytes)
         if (object.value("type") == QStringLiteral("text"))
             request.prompt = object.value("text").toString();
         const auto url = object.value("image_url").toObject().value("url").toString();
-        const auto image = QImage::fromData(QByteArray::fromBase64(url.section(u',', 1).toLatin1()), "JPEG");
+        const auto encoded = object.value("type").toString() == QStringLiteral("image")
+            ? object.value("source").toObject().value("data").toString() : url.section(u',', 1);
+        const auto image = QImage::fromData(QByteArray::fromBase64(encoded.toLatin1()), "JPEG");
         if (image.isNull())
             continue;
         const auto pixel = image.pixelColor(0, 0);
@@ -101,7 +108,12 @@ void MockVision::replyContent(int request, const QString &content)
 {
     const QJsonObject choice{{"message", QJsonObject{{"content", content}}}};
     const QJsonObject response{{"choices", QJsonArray{choice}}};
-    send(request, "200 OK", QJsonDocument(response).toJson(QJsonDocument::Compact));
+    replyJson(request, response);
+}
+
+void MockVision::replyJson(int request, const QJsonObject &body)
+{
+    send(request, "200 OK", QJsonDocument(body).toJson(QJsonDocument::Compact));
 }
 
 void MockVision::fail(int request)

@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QPointer>
 #include <QTcpServer>
 
@@ -15,7 +16,10 @@ public:
         QPointer<QTcpSocket> socket;
         QByteArray path;
         QByteArray authorization;
+        QByteArray anthropicKey;
+        QByteArray anthropicVersion;
         QString model;
+        QJsonObject body;
     };
 
     MockVision();
@@ -25,6 +29,7 @@ public:
     const QList<Request> &requests() const { return requests_; }
     void reply(int request, const QJsonArray &boxes);
     void replyContent(int request, const QString &content);
+    void replyJson(int request, const QJsonObject &body);
     void fail(int request);
 
     static QColor color(int number);

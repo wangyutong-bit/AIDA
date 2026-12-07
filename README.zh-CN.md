@@ -33,7 +33,7 @@
 | --- | --- |
 | 保存当前图片 | `Ctrl+S` |
 | 上一张 / 下一张 | `←` / `→` |
-| 画框 | 在图片空白处左键拖动。在已有框内起笔时，按住 `Shift` 再左键拖动 |
+| 画框 | 在图片空白处左键拖动。按 `W` 后可在图内任意位置左键拖动，画完一框后返回编辑 |
 | 取消画框 | 拖动时按 `Esc` |
 | 移动框 | 从框内按住左键拖动。多个框重叠时优先选中小框 |
 | 调整框大小 | 选中框后拖动任一角点 |
@@ -77,13 +77,19 @@ ctest --test-dir build -C Release --output-on-failure
 | 阿里云百炼 | `qwen3-vl-plus` | `DASHSCOPE_API_KEY`、`DASHSCOPE_WORKSPACE_ID` |
 | OpenAI | `gpt-4.1-mini` | `OPENAI_API_KEY` |
 | Google Gemini | `gemini-3.6-flash` | `GEMINI_API_KEY` |
-| 自定义（OpenAI 兼容） | 在配置中填写 | 在配置中填写 API Key |
+| Anthropic | `claude-haiku-4-5-20251001` | `ANTHROPIC_API_KEY` |
+| OpenRouter | `qwen/qwen3-vl-32b-instruct` | `OPENROUTER_API_KEY` |
+| 硅基流动 | `Qwen/Qwen3-VL-32B-Instruct` | `SILICONFLOW_API_KEY` |
+| 自定义 | 在配置中填写 | 在配置中填写 API Key |
 
-所有提供商的 URL 均可编辑。自定义接口可填写根地址（例如 `https://example.com/v1`）或完整接口地址，并需支持带 Base64 数据 URL 的 `image_url` 消息。云端地址使用 HTTPS，本机回环地址也支持 HTTP。
+新建自定义配置时，先选择 **接口协议**，再填写 URL 和支持图片输入的 **模型 ID**。URL 可填写带版本的根地址（例如 `https://example.com/v1`）或完整接口地址。云端地址使用 HTTPS，本机回环地址也支持 HTTP。
 
-新建内置提供商的配置时会使用预设模型。选择自定义接口后，可在新建窗口填写 **模型 ID**，保存后即可启用。
+| 接口协议 | 接口路径 | 图片数据 |
+| --- | --- | --- |
+| OpenAI Chat Completions | `/v1/chat/completions` | Base64 数据 URL 放在 `image_url` 中 |
+| Anthropic Messages | `/v1/messages` | Base64 图片放在 `image` 内容块的 `source` 中 |
 
-自定义接口可在 Chat Completions 的响应内容中返回如下 JSON。`bbox_2d` 的坐标顺序为 `[x_min, y_min, x_max, y_max]`，相对于整张图归一化到 0–1000。
+两种协议都可以在响应文本中返回如下标注 JSON。`bbox_2d` 的坐标顺序为 `[x_min, y_min, x_max, y_max]`，相对于整张图归一化到 0–1000。
 
 ```json
 {"objects":[{"label":"person","bbox_2d":[140,90,440,780]}]}
@@ -91,7 +97,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 AIDA 将配置列表和当前选择写入 `AIDA.exe` 同级的 UTF-8 文件 `aida-config.json`。可以用文本编辑器修改 `name`、`url`、`modelId` 等普通字段，重启 AIDA 后生效。启动时如果该文件缺失，AIDA 会导入旧版配置和当前选择。
 
-Windows 使用当前用户的 DPAPI 加密 API Key。请通过配置列表中的 **编辑** 修改密钥。提供商和 URL 相同时，留空会沿用原密钥。更换其中任一项后，需为新接口重新填写密钥。其他平台的密钥保留在当前进程。
+Windows 使用当前用户的 DPAPI 加密 API Key。请通过配置列表中的 **编辑** 修改密钥。提供商、URL 和接口协议相同时，留空会沿用原密钥。更换其中任一项后需重新填写密钥。其他平台的密钥保留在当前进程。
 
 ## 输出结构
 

@@ -3,6 +3,7 @@
 #include "window_driver.h"
 
 #include "../src/api_editor.h"
+#include "../src/protocol.h"
 #include "../src/vision_legacy.h"
 #include "../src/window.h"
 
@@ -139,26 +140,49 @@ void FolderCheck::aiConfig()
     qwen.reply(1, {});
 }
 
+void FolderCheck::newCustomProfile_data()
+{
+    QTest::addColumn<bool>("anthropic");
+    QTest::newRow("OpenAI") << false;
+    QTest::newRow("Anthropic") << true;
+}
+
 void FolderCheck::newCustomProfile()
 {
+    QFETCH(bool, anthropic);
     QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    VisionClient client(nullptr, dir.filePath("aida-config.json"));
+    MockVision server;
+    QVERIFY(dir.isValid() && server.listen());
+    const auto path = dir.filePath("aida-config.json");
+    VisionClient client(nullptr, path);
     ApiEditor editor(client, {}, nullptr);
     editor.show();
     auto *provider = editor.findChild<QComboBox *>("visionProvider");
     auto *model = editor.findChild<QLineEdit *>("visionModel");
-    QVERIFY(provider && model && model->isHidden());
+    auto *format = editor.findChild<QComboBox *>("visionApi");
+    QVERIFY(provider && model && model->isHidden() && format && !format->isEnabled());
     const int builtIn = provider->currentIndex();
+    const auto claude = provider->findData(static_cast<int>(VisionProvider::Anthropic));
+    QVERIFY(claude >= 0);
+    provider->setCurrentIndex(claude);
+    QVERIFY(!format->isEnabled());
+    QCOMPARE(format->currentData().toInt(), static_cast<int>(VisionApi::AnthropicMessages));
+    QCOMPARE(Protocol::url(providerDefaults(VisionProvider::Anthropic)).path(), QStringLiteral("/v1/messages"));
+    QCOMPARE(Protocol::url(providerDefaults(VisionProvider::OpenRouter)).path(), QStringLiteral("/api/v1/chat/completions"));
+    QCOMPARE(Protocol::url(providerDefaults(VisionProvider::SiliconFlow)).path(), QStringLiteral("/v1/chat/completions"));
     const int custom = provider->findData(static_cast<int>(VisionProvider::Compatible));
     QVERIFY(custom >= 0);
     provider->setCurrentIndex(custom);
     QVERIFY(model->isVisible());
+    QVERIFY(format->isEnabled());
+    QCOMPARE(format->count(), 2);
     provider->setCurrentIndex(builtIn);
     QVERIFY(model->isHidden());
     provider->setCurrentIndex(custom);
+    const auto api = anthropic ? VisionApi::AnthropicMessages : VisionApi::OpenAIChat;
+    format->setCurrentIndex(format->findData(static_cast<int>(api)));
     editor.findChild<QLineEdit *>("visionProfileName")->setText("Custom vision");
-    editor.findChild<QLineEdit *>("visionAddress")->setText("http://localhost:8080/v1");
+    editor.findChild<QLineEdit *>("visionAddress")->setText(server.url());
     editor.findChild<QLineEdit *>("visionKey")->setText("fixture-key");
     model->setText("custom-vision-v1");
     editor.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
@@ -166,8 +190,42 @@ void FolderCheck::newCustomProfile()
     QCOMPARE(client.profiles().size(), 1);
     const auto profile = client.profiles().front();
     QCOMPARE(profile.config.model, QStringLiteral("custom-vision-v1"));
+    QCOMPARE(profile.config.api(), api);
     QCOMPARE(client.activateProfile(profile.id), QString{});
-    QVERIFY(client.configured());
+    VisionClient reopened(nullptr, path);
+    QVERIFY(reopened.configured());
+    QCOMPARE(reopened.config().api(), api);
+    auto changed = profile;
+    changed.config.customApi = anthropic ? VisionApi::OpenAIChat : VisionApi::AnthropicMessages;
+    QVERIFY(!reopened.saveProfile(changed, {}).isEmpty());
+
+    QVector<Annotation> detections;
+    connect(&reopened, &VisionClient::boxesReady, this,
+            [&](const QVector<Annotation> &boxes) { detections = boxes; });
+    reopened.detectAllowed(sample(), {"car"});
+    QTRY_COMPARE(server.images(), (QList<int>{1}));
+    const auto request = server.requests().front();
+    QCOMPARE(request.path, anthropic ? "/v1/messages" : "/v1/chat/completions");
+    QCOMPARE(request.authorization, anthropic ? "" : "Bearer fixture-key");
+    QCOMPARE(request.anthropicKey, anthropic ? "fixture-key" : "");
+    QCOMPARE(request.anthropicVersion, anthropic ? "2023-06-01" : "");
+    const auto imagePart = request.body.value("messages").toArray().first().toObject()
+        .value("content").toArray().first().toObject();
+    QCOMPARE(imagePart.value("type").toString(), anthropic ? QStringLiteral("image") : QStringLiteral("image_url"));
+    const auto payload = QString::fromUtf8(QJsonDocument(QJsonObject{{"objects", QJsonArray{box("car")}}}).toJson());
+    if (anthropic) {
+        QCOMPARE(request.body.value("max_tokens").toInt(), 4096);
+        QCOMPARE(imagePart.value("source").toObject().value("media_type").toString(), QStringLiteral("image/jpeg"));
+        const QJsonArray blocks{QJsonObject{{"type", "thinking"}, {"text", "ignore"}},
+                                QJsonObject{{"type", "text"}, {"text", payload.left(15)}},
+                                QJsonObject{{"type", "text"}, {"text", payload.mid(15)}}};
+        server.replyJson(0, {{"content", blocks}, {"stop_reason", "end_turn"}});
+        QVERIFY(Protocol::reply({{"content", blocks}, {"stop_reason", "max_tokens"}}, api).truncated);
+    } else {
+        server.replyContent(0, payload);
+    }
+    QTRY_COMPARE(detections.size(), 1);
+    QCOMPARE(detections.front().label, QStringLiteral("car"));
 }
 
 void FolderCheck::aiConfigMigration()

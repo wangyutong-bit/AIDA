@@ -33,7 +33,7 @@
 | --- | --- |
 | Save current image | `Ctrl+S` |
 | Previous / Next image | `←` / `→` |
-| Draw a box | Left-drag from an unmarked area, or hold `Shift` while dragging to start inside an existing box |
+| Draw a box | Left-drag from an unmarked area, or press `W` and left-drag to draw one box anywhere on the image |
 | Cancel drawing | Press `Esc` during the drag |
 | Move a box | Left-drag from inside the box. Where boxes overlap, the smaller box takes priority |
 | Resize a box | Select the box and drag one of its corners |
@@ -77,13 +77,19 @@ ctest --test-dir build -C Release --output-on-failure
 | Alibaba Cloud Bailian (DashScope) | `qwen3-vl-plus` | `DASHSCOPE_API_KEY`, `DASHSCOPE_WORKSPACE_ID` |
 | OpenAI | `gpt-4.1-mini` | `OPENAI_API_KEY` |
 | Google Gemini | `gemini-3.6-flash` | `GEMINI_API_KEY` |
-| Custom (OpenAI-compatible) | Configured in profile | Configured in profile |
+| Anthropic | `claude-haiku-4-5-20251001` | `ANTHROPIC_API_KEY` |
+| OpenRouter | `qwen/qwen3-vl-32b-instruct` | `OPENROUTER_API_KEY` |
+| SiliconFlow | `Qwen/Qwen3-VL-32B-Instruct` | `SILICONFLOW_API_KEY` |
+| Custom | Configured in profile | Configured in profile |
 
-All provider URLs are editable. Custom endpoints accept either a base URL (e.g., `https://example.com/v1`) or a full completions endpoint URL, and must support `image_url` messages with Base64 data URLs. Cloud endpoints require HTTPS; loopback addresses also support HTTP.
+For a custom endpoint, select its **API Format**, then enter its URL and **Model ID**. A versioned base URL such as `https://example.com/v1` or a full endpoint URL is accepted. Choose a model with image input. Cloud endpoints use HTTPS. Loopback endpoints also support HTTP.
 
-Built-in providers use their preset model when you create a profile. For a custom endpoint, enter its **Model ID** when creating the profile, save it, and then enable it.
+| API Format | Endpoint | Image content |
+| --- | --- | --- |
+| OpenAI Chat Completions | `/v1/chat/completions` | `image_url` with a Base64 data URL |
+| Anthropic Messages | `/v1/messages` | `image` with a Base64 `source` |
 
-Custom endpoints can return JSON in the Chat Completions response content using the following schema, where `bbox_2d` follows `[x_min, y_min, x_max, y_max]` normalized to `0–1000` relative to the full image:
+Both formats can return the following box JSON as response text. `bbox_2d` follows `[x_min, y_min, x_max, y_max]` normalized to `0–1000` relative to the full image.
 
 ```json
 {"objects":[{"label":"person","bbox_2d":[140,90,440,780]}]}
@@ -91,7 +97,7 @@ Custom endpoints can return JSON in the Chat Completions response content using 
 
 AIDA saves profiles and the active selection in the UTF-8 file `aida-config.json` beside `AIDA.exe`. Edit ordinary fields such as `name`, `url` or `modelId` in a text editor and restart AIDA to reload them. If the file is absent at startup, AIDA imports the previous local profiles and selection.
 
-On Windows, DPAPI encrypts API keys for the current user. Use **编辑** to change a key. Leaving the field blank keeps the existing key when the provider and URL match. After changing either field, enter a key for the new endpoint. On other platforms, keys are held in memory for the current process.
+On Windows, DPAPI encrypts API keys for the current user. Use **Edit** to change a key. Leaving the field blank keeps the existing key when the provider, URL, and API format match. Enter the key again after changing any of those fields. On other platforms, keys are held in memory for the current process.
 
 ## Output Structure
 

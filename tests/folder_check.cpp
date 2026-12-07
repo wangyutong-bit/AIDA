@@ -486,14 +486,15 @@ void FolderCheck::canvasGestures()
     QCOMPARE(selected.size(), 1);
     QCOMPARE(selected.front().front().toInt(), 0);
 
-    const auto drag = [&canvas](QPoint start, QPoint end, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
-        QTest::mousePress(&canvas, Qt::LeftButton, modifiers, start);
+    const auto drag = [&canvas](QPoint start, QPoint end) {
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, start);
         movePointer(canvas, end, Qt::LeftButton);
-        QTest::mouseRelease(&canvas, Qt::LeftButton, modifiers, end);
+        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, end);
     };
     drag(QPoint(9, 10), body);
     QVERIFY(drawn.isEmpty() && moved.isEmpty());
-    drag(body, inside, Qt::ShiftModifier);
+    QVERIFY(canvas.armDrawing());
+    drag(body, inside);
     QCOMPARE(drawn.size(), 1);
     QVERIFY(moved.isEmpty());
     QVERIFY(existing.contains(drawn.front().front().toRectF()));
@@ -588,6 +589,48 @@ void FolderCheck::canvasDragBox()
     QCOMPARE(drawn.size(), 0);
     QCOMPARE(moved.size(), 2);
     QCOMPARE(moved.last().at(1).toRectF().bottomRight(), QPointF(240, 120));
+}
+
+void FolderCheck::drawBoxShortcut()
+{
+    QTemporaryDir dir;
+    const auto photos = dir.filePath("photos");
+    QVERIFY(dir.isValid() && fixture(photos, {1}));
+    MockVision server;
+    QVERIFY(setup(server));
+    Window window(configPath_);
+    window.show();
+    QVERIFY(openTask(window, true, photos, dir.path(), "YOLO", "car"));
+    QTRY_COMPARE(server.images(), (QList<int>{1}));
+    server.reply(0, {QJsonObject{{"label", "car"}, {"bbox_2d", QJsonArray{100, 100, 800, 800}}}});
+    auto *list = window.findChild<QListWidget *>("annotations");
+    QTRY_COMPARE(list->count(), 1);
+    auto *canvas = window.findChild<Canvas *>();
+    const auto drag = [&](QPointF from, QPointF to) {
+        const auto start = screenPoint(*canvas, from);
+        const auto end = screenPoint(*canvas, to);
+        QTest::mousePress(canvas, Qt::LeftButton, {}, start);
+        movePointer(*canvas, end, Qt::LeftButton);
+        QTest::mouseRelease(canvas, Qt::LeftButton, {}, end);
+    };
+    QSignalSpy drawn(canvas, &Canvas::boxDrawn);
+    QSignalSpy moved(canvas, &Canvas::boxMoved);
+
+    QTest::keyClick(list, Qt::Key_W);
+    QVERIFY(pickClass(window, {"car"}, "car", [&] { drag({70, 40}, {110, 65}); }));
+    QCOMPARE(drawn.size(), 1);
+    QCOMPARE(moved.size(), 0);
+    QCOMPARE(list->count(), 2);
+
+    drag({89, 52}, {135, 80});
+    QCOMPARE(drawn.size(), 1);
+    QCOMPARE(moved.size(), 1);
+
+    QTest::keyClick(canvas, Qt::Key_W);
+    QTest::keyClick(canvas, Qt::Key_Escape);
+    drag({89, 52}, {135, 80});
+    QCOMPARE(drawn.size(), 1);
+    QCOMPARE(moved.size(), 2);
 }
 
 int main(int argc, char **argv)

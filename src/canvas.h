@@ -18,6 +18,7 @@ public:
     void setBoxes(const QVector<Annotation> &boxes, const QVector<QColor> &colors,
                   const QString &category, int selected, QColor brush);
     void moveSelected();
+    bool armDrawing();
     bool cancelGesture();
     void fit();
 
@@ -58,6 +59,7 @@ private:
     QColor brush_;
     int selected_ = -1;
     bool moveReady_ = false;
+    bool drawReady_ = false;
     double zoom_ = 1.0;
     QPointF pan_;
     Drag drag_ = Drag::None;

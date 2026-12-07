@@ -79,7 +79,8 @@ QUrl Protocol::url(const VisionConfig &config)
     QString path = url.path();
     while (path.endsWith(u'/'))
         path.chop(1);
-    if (config.provider == VisionProvider::Gemini) {
+    const auto api = config.api();
+    if (api == VisionApi::Gemini) {
         static const QRegularExpression modelId(QStringLiteral("^[a-zA-Z0-9_.-]+$"));
         if (!modelId.match(config.model).hasMatch() || config.model == QStringLiteral(".") || config.model == QStringLiteral(".."))
             return {};
@@ -94,8 +95,11 @@ QUrl Protocol::url(const VisionConfig &config)
         }
     } else {
         static const QRegularExpression versionedBase(QStringLiteral("/v[0-9]+(?:beta[0-9]*)?$"));
+        const bool messages = api == VisionApi::AnthropicMessages;
+        if (messages && path.isEmpty())
+            path = QStringLiteral("/v1");
         if (path.isEmpty() || versionedBase.match(path).hasMatch())
-            path += QStringLiteral("/chat/completions");
+            path += messages ? QStringLiteral("/messages") : QStringLiteral("/chat/completions");
     }
     url.setPath(path);
     return url;
@@ -104,7 +108,8 @@ QUrl Protocol::url(const VisionConfig &config)
 QJsonObject Protocol::body(const VisionConfig &config, const QString &prompt, const QByteArray &jpeg, bool suggestions)
 {
     const auto image = QString::fromLatin1(jpeg.toBase64());
-    if (config.provider == VisionProvider::Gemini) {
+    const auto api = config.api();
+    if (api == VisionApi::Gemini) {
         QJsonArray parts;
         if (!jpeg.isEmpty())
             parts.append(QJsonObject{{"inlineData", QJsonObject{{"mimeType", "image/jpeg"}, {"data", image}}}});
@@ -114,10 +119,23 @@ QJsonObject Protocol::body(const VisionConfig &config, const QString &prompt, co
                                                  {"maxOutputTokens", suggestions ? 1024 : 4096}}}};
     }
     QJsonArray content;
+    const QJsonObject text{{"type", "text"}, {"text", prompt}};
+    if (api == VisionApi::AnthropicMessages) {
+        if (!jpeg.isEmpty()) {
+            const QJsonObject source{{"type", "base64"}, {"media_type", "image/jpeg"}, {"data", image}};
+            content.append(QJsonObject{{"type", "image"}, {"source", source}});
+        }
+        content.append(text);
+        return {{"model", config.model}, {"max_tokens", suggestions ? 1024 : 4096},
+                {"messages", QJsonArray{QJsonObject{{"role", "user"}, {"content", content}}}}};
+    }
     if (!jpeg.isEmpty())
         content.append(QJsonObject{{"type", "image_url"},
                                    {"image_url", QJsonObject{{"url", QStringLiteral("data:image/jpeg;base64,") + image}}}});
-    content.append(QJsonObject{{"type", "text"}, {"text", prompt}});
+    if (config.provider == VisionProvider::OpenRouter)
+        content.prepend(text);
+    else
+        content.append(text);
     QJsonObject body{{"model", config.model}, {"stream", false},
                      {"messages", QJsonArray{QJsonObject{{"role", "user"}, {"content", content}}}}};
     if (config.provider == VisionProvider::OpenAI)
@@ -129,9 +147,18 @@ QJsonObject Protocol::body(const VisionConfig &config, const QString &prompt, co
     return body;
 }
 
-Protocol::Reply Protocol::reply(const QJsonObject &response, VisionProvider provider)
+Protocol::Reply Protocol::reply(const QJsonObject &response, VisionApi api)
 {
-    if (provider == VisionProvider::Gemini) {
+    if (api == VisionApi::AnthropicMessages) {
+        QString text;
+        for (const auto item : response.value("content").toArray()) {
+            const auto block = item.toObject();
+            if (block.value("type").toString() == QStringLiteral("text"))
+                text += block.value("text").toString();
+        }
+        return {text, response.value("stop_reason").toString() == QStringLiteral("max_tokens")};
+    }
+    if (api == VisionApi::Gemini) {
         const auto candidates = response.value("candidates").toArray();
         const auto candidate = candidates.isEmpty() ? QJsonObject{} : candidates.first().toObject();
         const auto parts = candidate.value("content").toObject().value("parts");

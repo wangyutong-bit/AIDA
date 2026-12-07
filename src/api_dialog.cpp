@@ -62,7 +62,8 @@ QWidget *ApiDialog::row(const VisionProfile &profile)
     auto *labels = new QVBoxLayout;
     labels->setSpacing(3);
     auto *name = Ui::text(profile.name, "aiProfileName");
-    const auto provider = providerName(profile.config.provider);
+    const auto provider = profile.config.provider == VisionProvider::Compatible
+        ? apiName(profile.config.api()) : providerName(profile.config.provider);
     const auto subtitle = profile.config.model.isEmpty()
         ? provider : QStringLiteral("%1  ·  %2").arg(provider, profile.config.model);
     auto *model = Ui::text(subtitle, "aiProfileModel");
