@@ -10,7 +10,7 @@ public:
     Crops(const QImage &image, const QVector<Annotation> &boxes, int start);
     const QImage &image() const { return sheet_; }
     int next() const { return next_; }
-    bool has(int index) const { return indices_.contains(index); }
+    const QVector<int> &indices() const { return indices_; }
 
 private:
     int next_;

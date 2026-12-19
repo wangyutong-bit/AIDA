@@ -22,21 +22,10 @@ qreal controlRadius(qreal height)
 {
     return qBound(5.0, height / 7, 7.0);
 }
-}
 
-bool Glass::motionEnabled()
+void paintWelcomeBackdrop(QPainter &painter, const QRectF &area, QPointF anchor)
 {
-#ifdef Q_OS_WIN
-    BOOL enabled = FALSE;
-    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && enabled;
-#else
-    return false;
-#endif
-}
-
-void Glass::paintWelcomeBackdrop(QPainter &painter, const QRectF &area, QPointF anchor)
-{
-    painter.fillRect(area, QColor("#fefeff"));
+    painter.fillRect(area, Qt::white);
     painter.save();
     painter.setClipRect(area, Qt::IntersectClip);
     painter.translate(anchor - QPointF(72, 9));
@@ -48,6 +37,17 @@ void Glass::paintWelcomeBackdrop(QPainter &painter, const QRectF &area, QPointF 
     mist.setColorAt(1, QColor(207, 207, 222, 0));
     painter.fillRect(QRectF(-155, -155, 310, 310), mist);
     painter.restore();
+}
+}
+
+bool Glass::motionEnabled()
+{
+#ifdef Q_OS_WIN
+    BOOL enabled = FALSE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && enabled;
+#else
+    return false;
+#endif
 }
 
 void Glass::paintSurface(QPainter &painter, const QRectF &area, Material material, bool enabled,
@@ -81,7 +81,7 @@ void Glass::paintSurface(QPainter &painter, const QRectF &area, Material materia
         const auto center = lens.center();
         const auto inner = rounded(lens.adjusted(3, 3, -3, -3), radius - 3);
         painter.setClipPath(outline.subtracted(inner), Qt::IntersectClip);
-        // Bend only the rim. The center uses the same coordinates as the welcome background.
+        // Keep the highlight and its refracted edge inside the welcome button.
         const QPointF bent = center + (*backdropAnchor - center) * 1.3 + QPointF(18, 4);
         paintWelcomeBackdrop(painter, area, bent);
         painter.restore();

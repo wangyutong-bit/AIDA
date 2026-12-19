@@ -2,15 +2,13 @@
 
 #include "language.h"
 #include "dataset_files.h"
+#include "dataset_write.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLockFile>
-#include <QSaveFile>
-
 #include <algorithm>
 
 using namespace DatasetFiles;
@@ -49,22 +47,68 @@ qint64 setImage(QJsonArray &images, const QString &name, const QImage &image)
     return id;
 }
 
-bool stage(QSaveFile &file, const QByteArray &bytes, QString *error)
+struct ImageTarget {
+    QString stem;
+    bool writePicture;
+};
+
+ImageTarget resolveImage(const QDir &dir, const QString &source, const QImage &image, const QByteArray &pixels,
+                         const QString &known, const QJsonArray &reservedImages)
 {
-    if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size())
-        return true;
-    *error = L::tr("Could not write %1. %2").arg(file.fileName(), file.errorString());
-    return false;
+    const auto sourceId = sourceKey(source);
+    const auto original = QFileInfo(source).completeBaseName();
+    const auto collision = collisionStem(source);
+    const auto version = versionStem(source, pixels);
+    QString freeStem;
+    QStringList candidates{known, original, collision, version};
+    candidates.removeAll(QString{});
+    candidates.removeDuplicates();
+    for (const auto &candidate : candidates) {
+        const auto name = imageName(candidate);
+        const auto path = dir.filePath(name);
+        if (QFileInfo::exists(path)) {
+            const auto saved = readImage(path);
+            const auto owner = saved.text(sourceText);
+            if ((owner == sourceId || (candidate == known && owner.isEmpty())) && samePixels(saved, image)) {
+                return {candidate, owner.isEmpty()};
+            }
+            continue;
+        }
+        const bool reserved = std::any_of(reservedImages.cbegin(), reservedImages.cend(), [&name](const auto &entry) {
+            return sameCategory(entry.toObject().value("file_name").toString(), name);
+        });
+        if (freeStem.isEmpty() && candidate != collision && !reserved
+            && !QFileInfo::exists(dir.filePath(labelName(candidate))))
+            freeStem = candidate;
+    }
+    return {freeStem, true};
 }
 
-bool commit(QSaveFile &file, QString *error)
+QJsonArray withoutImage(const QJsonArray &objects, qint64 id)
 {
-    if (file.commit())
-        return true;
-    *error = L::tr("Could not save %1. %2").arg(file.fileName(), file.errorString());
-    return false;
+    QJsonArray kept;
+    for (const auto entry : objects) {
+        if (entry.toObject().value("image_id").toInteger() != id)
+            kept.append(entry);
+    }
+    return kept;
+}
 }
 
+ContourSelection selectContours(const QVector<Annotation> &boxes, DatasetFormat format,
+                                const QList<qsizetype> &skipped)
+{
+    ContourSelection selection;
+    for (qsizetype i = 0; i < boxes.size(); ++i) {
+        const auto &box = boxes[i];
+        if (!box.contourApproved || skipped.contains(i))
+            continue;
+        if (format == DatasetFormat::Yolo && box.contour.size() > 1)
+            selection.unsupported.append(i);
+        else
+            selection.confirmed.append(box);
+    }
+    return selection;
 }
 
 Output::Output(const QString &directory, DatasetFormat format, const QStringList &classes)
@@ -76,17 +120,151 @@ bool Output::check(QString *error) const
     return readCatalog(QDir(directory_), format_, catalog, error) && compatible(catalog, classes_, error);
 }
 
-bool Output::save(const QString &source, const QImage &image, const QVector<Annotation> &boxes, QString *error)
+bool Output::save(const QString &source, const QImage &image, const QVector<Annotation> &boxes, QString *error,
+                  bool contourProject, bool reviewed)
 {
-    const QDir dir(directory_);
-    QLockFile lock(dir.filePath(QStringLiteral(".aida-save.lock")));
-    if (!lock.tryLock(0)) {
-        *error = L::tr("Could not lock the output folder for writing. Another save may be in progress.");
+    return write(source, image, boxes, reviewed ? SaveMode::Detection : SaveMode::Draft, contourProject, {}, error);
+}
+
+bool Output::saveContours(const QString &source, const QImage &image, const QVector<Annotation> &boxes,
+                          const QList<qsizetype> &skipped, bool emptyConfirmed, QString *error)
+{
+    if (boxes.isEmpty() != emptyConfirmed) {
+        *error = L::tr("Confirm all annotations and their classes before saving.");
         return false;
     }
+    return write(source, image, boxes, SaveMode::Contours, true, skipped, error);
+}
 
+bool Output::write(const QString &source, const QImage &image, const QVector<Annotation> &boxes,
+                   SaveMode mode, bool contourProject, const QList<qsizetype> &skipped, QString *error)
+{
+    const QDir dir(directory_);
+    WriteBatch batch(dir);
+    if (!batch.lock(dir, error))
+        return false;
+    const Source input{source, image, imageFingerprint(image)};
+    const auto state = contourFile(dir, format_, source, input.pixels);
+    const bool storeReview = contourProject || QFileInfo::exists(state);
+    if (image.isNull() || (mode == SaveMode::Draft && (!storeReview || boxes.isEmpty()))) {
+        *error = L::tr("Confirm all annotations and their classes before saving.");
+        return false;
+    }
+    auto names = classes_;
+    for (const auto &box : boxes) {
+        if (storeReview && !validInstance(box, image.size())) {
+            *error = L::tr("Confirm all annotations and their classes before saving.");
+            return false;
+        }
+        if (!box.label.isEmpty() && !names.contains(box.label, Qt::CaseInsensitive))
+            names.append(box.label);
+    }
+    auto stem = names_.value(source);
+    if (mode == SaveMode::Detection && !stageRecords(batch, input, boxes, mode, &stem, error))
+        return false;
+
+    if (storeReview) {
+        if (!dir.mkpath(contourDirectory(dir, format_))) {
+            *error = L::tr("Could not create the contour data directory.");
+            return false;
+        }
+        if (!stageTraining(batch, input, boxes, mode, names, skipped, error)
+            || !batch.write(state, contourState(source, input.pixels, stem, names, boxes), error))
+            return false;
+    }
+    if (!batch.commit(error))
+        return false;
+    if (!stem.isEmpty())
+        names_.insert(source, stem);
+    if (flexibleClasses_)
+        classes_ = names;
+    return true;
+}
+
+bool Output::stageTraining(WriteBatch &batch, const Source &source, const QVector<Annotation> &boxes, SaveMode mode,
+                           const QStringList &names, const QList<qsizetype> &skipped, QString *error) const
+{
+    const auto relative = format_ == DatasetFormat::Yolo ? QStringLiteral("segmentation/yolo")
+                                                         : QStringLiteral("segmentation/coco");
+    const QDir training(QDir(directory_).filePath(relative));
+    // A rename or deletion in detection mode can invalidate an existing training label.
+    if (mode != SaveMode::Contours && !training.exists())
+        return true;
+    const auto selection = selectContours(boxes, format_, skipped);
+    if (mode == SaveMode::Contours && !selection.unsupported.isEmpty()) {
+        const auto i = selection.unsupported.first();
+        *error = L::tr("Cannot export contour for instance %1 (%2) in this format.").arg(i + 1).arg(boxes[i].label);
+        return false;
+    }
+    const bool publish = !selection.confirmed.isEmpty() || boxes.isEmpty();
+    if (!training.exists()) {
+        if (!publish)
+            return true;
+        if (!QDir(directory_).mkpath(relative)) {
+            *error = L::tr("Could not create the segmentation dataset directory.");
+            return false;
+        }
+    }
+    if (!batch.lock(training, error))
+        return false;
+    const Output dataset(training.path(), format_, names);
+    if (!publish)
+        return dataset.withdraw(batch, source, error);
+    return dataset.stageRecords(batch, source, selection.confirmed, SaveMode::Contours, nullptr, error);
+}
+
+bool Output::withdraw(WriteBatch &batch, const Source &input, QString *error) const
+{
+    const auto &[source, image, pixels] = input;
+    const QDir dir(directory_);
+    const auto owner = sourceKey(source);
+    const QStringList stems{QFileInfo(source).completeBaseName(), collisionStem(source), versionStem(source, pixels)};
+    QString base;
+    for (const auto &stem : stems) {
+        const auto saved = readImage(dir.filePath(imageName(stem)));
+        if (!saved.isNull() && saved.text(sourceText) == owner && samePixels(saved, image)) {
+            base = stem;
+            break;
+        }
+    }
+    if (base.isEmpty())
+        return true;
+    const auto relative = imageName(base);
+    if (format_ == DatasetFormat::Yolo) {
+        batch.remove(dir.filePath(relative));
+        batch.remove(dir.filePath(labelName(base)));
+        return true;
+    }
     Catalog catalog;
-    if (!readCatalog(dir, format_, catalog, error) || !compatible(catalog, classes_, error))
+    if (!readCatalog(dir, format_, catalog, error))
+        return false;
+    if (!catalog.exists)
+        return true;
+    const auto key = imageLookupKey(relative);
+    qint64 id = -1;
+    QJsonArray images;
+    for (const auto entry : catalog.coco.value("images").toArray()) {
+        if (imageLookupKey(entry.toObject().value("file_name").toString()) == key)
+            id = entry.toObject().value("id").toInteger();
+        else
+            images.append(entry);
+    }
+    if (id < 0)
+        return true;
+    const auto annotations = withoutImage(catalog.coco.value("annotations").toArray(), id);
+    catalog.coco.insert("images", images);
+    catalog.coco.insert("annotations", annotations);
+    return batch.write(dataPath(dir, format_), QJsonDocument(catalog.coco).toJson(), error);
+}
+
+bool Output::stageRecords(WriteBatch &batch, const Source &input, const QVector<Annotation> &boxes,
+                          SaveMode mode, QString *stem, QString *error) const
+{
+    const auto &[source, image, pixels] = input;
+    const bool segmentation = mode == SaveMode::Contours;
+    const QDir dir(directory_);
+    Catalog catalog;
+    if (!readCatalog(dir, format_, catalog, error) || (!segmentation && !flexibleClasses_ && !compatible(catalog, classes_, error)))
         return false;
     const bool yolo = format_ == DatasetFormat::Yolo;
     auto categories = catalog.coco.value("categories").toArray();
@@ -107,11 +285,11 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
         addClass(name);
     auto annotations = boxes;
     for (auto &box : annotations) {
-        if (!box.approved || box.label.isEmpty()) {
+        if ((!segmentation && !box.approved) || box.label.isEmpty()) {
             *error = L::tr("Confirm all annotations and their classes before saving.");
             return false;
         }
-        if (classes_.isEmpty())
+        if (classes_.isEmpty() || flexibleClasses_)
             box.label = addClass(box.label);
         else {
             for (const auto &name : catalog.names) {
@@ -130,57 +308,24 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
             return false;
         reservedImages = coco.coco.value("images").toArray();
     }
-    const auto sourceId = sourceKey(source);
-    const auto known = names_.value(source);
-    const auto original = QFileInfo(source).completeBaseName();
-    const auto collision = collisionStem(source);
-    const auto version = versionStem(source, imageFingerprint(image));
-    QString base;
-    QString freeStem;
-    bool newImage = false;
-    bool tagLegacy = false;
-    QStringList candidates{known, original, collision, version};
-    candidates.removeAll(QString{});
-    candidates.removeDuplicates();
-    for (const auto &candidate : candidates) {
-        const auto name = imageName(candidate);
-        const auto path = dir.filePath(name);
-        if (QFileInfo::exists(path)) {
-            const auto saved = readImage(path);
-            const auto owner = saved.text(sourceText);
-            if ((owner == sourceId || (candidate == known && owner.isEmpty())) && samePixels(saved, image)) {
-                base = candidate;
-                tagLegacy = owner.isEmpty();
-                break;
-            }
-            continue;
-        }
-        const bool reserved = std::any_of(reservedImages.cbegin(), reservedImages.cend(), [&name](const auto &entry) {
-            return sameCategory(entry.toObject().value("file_name").toString(), name);
-        });
-        if (freeStem.isEmpty() && candidate != collision && !reserved
-            && !QFileInfo::exists(dir.filePath(labelName(candidate))))
-            freeStem = candidate;
-    }
+    const auto target = resolveImage(dir, source, image, pixels, names_.value(source), reservedImages);
+    const auto &base = target.stem;
     if (base.isEmpty()) {
-        base = freeStem;
-        newImage = true;
-    }
-    if (base.isEmpty()) {
-        *error = L::tr("The output already contains a different image with the same name. %1").arg(original);
+        *error = L::tr("The output already contains a different image with the same name. %1")
+            .arg(QFileInfo(source).completeBaseName());
         return false;
     }
     const auto relativeImage = imageName(base);
     const auto imagePath = dir.filePath(relativeImage);
     const auto oldObjects = catalog.coco.value("annotations").toArray();
-    QJsonArray objects;
     const auto imageId = yolo ? 0 : setImage(images, relativeImage, image);
-    for (const auto object : oldObjects) {
-        if (object.toObject().value("image_id").toInteger() != imageId)
-            objects.append(object);
-    }
-    if (!makeRows(image, annotations, catalog.names, data, yolo ? nullptr : &objects, catalog.ids,
-                  imageId, nextId(oldObjects), error))
+    auto objects = withoutImage(oldObjects, imageId);
+    auto *rows = yolo ? nullptr : &objects;
+    const auto objectId = nextId(oldObjects);
+    const bool written = segmentation
+        ? makeSegmentationRows(image.size(), annotations, catalog.names, data, rows, catalog.ids, imageId, objectId, error)
+        : makeRows(image, annotations, catalog.names, data, rows, catalog.ids, imageId, objectId, error);
+    if (!written)
         return false;
     if (!yolo) {
         catalog.coco.insert("images", images);
@@ -193,44 +338,18 @@ bool Output::save(const QString &source, const QImage &image, const QVector<Anno
         return false;
     }
 
-    QSaveFile annotation(yolo ? dir.filePath(labelName(base)) : dataPath(dir, format_));
-    QSaveFile mapping(dataPath(dir, format_));
-    QSaveFile picture(imagePath);
-    const auto names = classFile(catalog.names);
-    const bool changeMapping = yolo && (!catalog.exists || catalog.previous != names);
-    if (!stage(annotation, data, error) || (changeMapping && !stage(mapping, names, error)))
-        return false;
-    if (newImage || tagLegacy) {
-        // Keep source identity with the image so both export formats read the same owner.
+    if (target.writePicture) {
         auto tagged = image.convertToFormat(QImage::Format_ARGB32);
-        tagged.setText(sourceText, sourceId);
-        if (!picture.open(QIODevice::WriteOnly) || !tagged.save(&picture, "PNG")) {
-            *error = L::tr("Could not write image %1. %2").arg(relativeImage, picture.errorString());
+        tagged.setText(sourceText, sourceKey(source));
+        if (!batch.writeImage(imagePath, tagged, error))
             return false;
-        }
     }
-
-    // Publish the annotation last, leaving its previous version intact if any earlier write fails.
-    if ((newImage || tagLegacy) && !commit(picture, error))
-        return false;
-    if (changeMapping && !commit(mapping, error)) {
-        if (newImage)
-            QFile::remove(imagePath);
-        return false;
+    if (yolo) {
+        const auto names = classFile(catalog.names);
+        if ((!catalog.exists || catalog.previous != names) && !batch.write(dataPath(dir, format_), names, error))
+            return false;
     }
-    if (!commit(annotation, error)) {
-        if (newImage)
-            QFile::remove(imagePath);
-        if (changeMapping && catalog.exists) {
-            QSaveFile previous(dataPath(dir, format_));
-            QString rollbackError;
-            if (!stage(previous, catalog.previous, &rollbackError) || !commit(previous, &rollbackError))
-                *error += L::tr(" Could not restore the class list. %1").arg(rollbackError);
-        } else if (changeMapping) {
-            QFile::remove(dataPath(dir, format_));
-        }
-        return false;
-    }
-    names_.insert(source, base);
-    return true;
+    if (stem)
+        *stem = base;
+    return batch.write(yolo ? dir.filePath(labelName(base)) : dataPath(dir, format_), data, error);
 }

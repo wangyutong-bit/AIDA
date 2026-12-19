@@ -5,10 +5,11 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
-QString contentText(const QJsonValue &content)
+QString contentText(const QJsonValue &content, bool rawArray = true)
 {
     if (content.isString())
         return content.toString();
@@ -21,7 +22,7 @@ QString contentText(const QJsonValue &content)
             if (!object.value("thought").toBool())
                 text += object.value("text").toString();
         }
-        if (!text.isEmpty())
+        if (!text.isEmpty() || !rawArray)
             return text;
         return QString::fromUtf8(QJsonDocument(content.toArray()).toJson(QJsonDocument::Compact));
     }
@@ -105,6 +106,68 @@ QUrl Protocol::url(const VisionConfig &config)
     return url;
 }
 
+bool Protocol::knownTextOnly(const VisionConfig &config)
+{
+    const auto endpoint = url(config);
+    return endpoint.scheme() == QStringLiteral("https") && endpoint.host() == QStringLiteral("api.deepseek.com")
+        && config.model.trimmed() == QStringLiteral("deepseek-v4-pro");
+}
+
+QString Protocol::imagePrompt(VisionProvider provider, const QString &instruction, bool restricted)
+{
+    if (instruction.isEmpty())
+        return QStringLiteral(
+            "List up to 12 distinct, visible object categories that are suitable for bounding-box annotation. "
+            "Use short, lowercase, singular English category names only, without counts or duplicates. "
+            "Name the actual category and omit placeholders such as object, item, and unknown. "
+            "Output JSON only, using this structure: {\"labels\":[\"dog\"]}.");
+    const bool yFirst = provider == VisionProvider::Gemini;
+    const QString field = yFirst ? QStringLiteral("box_2d") : QStringLiteral("bbox_2d");
+    const QString order = yFirst ? QStringLiteral("y_min, x_min, y_max, x_max")
+                                 : QStringLiteral("x_min, y_min, x_max, y_max");
+    const auto coordinateRange = provider == VisionProvider::DashScope ? QStringLiteral("0–999")
+                                                                      : QStringLiteral("0–1000");
+    const QString rules = !restricted ? QStringLiteral(
+        "Perform visual grounding for the following instruction in Chinese or English. "
+        "Return one object per matching visible instance. Always use a short, lowercase, singular "
+        "English class label, even if the instruction is in Chinese. Name what the instance is, "
+        "for example bicycle, tomato, or traffic cone. Never use object, item, or unknown as a label. "
+        "Use an empty label if the instance cannot be identified. ") : QStringLiteral(
+        "Return one object per visible instance of an allowed class. Ignore generic labels such as object. ");
+    return rules + QStringLiteral(
+        "Return %1 = [%2]. "
+        "Use integer coordinates normalized to %3 relative to the full image. "
+        "Return a raw JSON object without Markdown fences or explanations. "
+        "Use this schema: {\"objects\":[{\"label\":\"bicycle\",\"%1\":[10,20,200,300]}]}. "
+        "This is a format example. Put label and %1 directly on each item; never use the class name as a key. "
+        "Use an empty objects array if no instance matches.\nInstruction: %4").arg(field, order, coordinateRange, instruction);
+}
+
+std::optional<QVector<Annotation>> Protocol::detections(const QJsonArray &items, const QSize &size,
+                                                        VisionProvider provider, const QStringList &classes)
+{
+    QVector<Annotation> boxes;
+    boxes.reserve(items.size());
+    for (const auto item : items) {
+        auto candidate = box(item, size, provider == VisionProvider::Gemini);
+        if (!classes.isEmpty()) {
+            const auto name = item.toObject().value("label").toString().simplified();
+            if (name.isEmpty() || sameCategory(name, QStringLiteral("object")))
+                continue;
+            const auto match = std::find_if(classes.cbegin(), classes.cend(), [&name](const QString &label) {
+                return sameCategory(label, name);
+            });
+            if (match == classes.cend())
+                continue;
+            candidate.label = *match;
+        }
+        if (!candidate.bounds.isValid())
+            return std::nullopt;
+        boxes.append(std::move(candidate));
+    }
+    return boxes;
+}
+
 QJsonObject Protocol::body(const VisionConfig &config, const QString &prompt, const QByteArray &jpeg, bool suggestions)
 {
     const auto image = QString::fromLatin1(jpeg.toBase64());
@@ -162,7 +225,7 @@ Protocol::Reply Protocol::reply(const QJsonObject &response, VisionApi api)
         const auto candidates = response.value("candidates").toArray();
         const auto candidate = candidates.isEmpty() ? QJsonObject{} : candidates.first().toObject();
         const auto parts = candidate.value("content").toObject().value("parts");
-        return {contentText(parts), candidate.value("finishReason").toString() == QStringLiteral("MAX_TOKENS")};
+        return {contentText(parts, false), candidate.value("finishReason").toString() == QStringLiteral("MAX_TOKENS")};
     }
     const auto choices = response.value("choices").toArray();
     if (choices.isEmpty()) {

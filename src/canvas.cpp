@@ -1,5 +1,6 @@
 #include "canvas.h"
 
+#include "contour.h"
 #include "language.h"
 #include "ui.h"
 
@@ -36,9 +37,11 @@ Canvas::Canvas(QWidget *parent) : QWidget(parent)
     });
 }
 
-void Canvas::setImage(const QImage &image)
+void Canvas::setImage(const QImage &image, bool showContours)
 {
+    cancelGesture();
     image_ = image;
+    showContours_ = showContours;
     drag_ = Drag::None;
     moveReady_ = false;
     drawReady_ = false;
@@ -49,9 +52,13 @@ void Canvas::setImage(const QImage &image)
 void Canvas::setBoxes(const QVector<Annotation> &boxes, const QVector<QColor> &colors,
                       const QString &category, int selected, QColor brush)
 {
+    if (editingContour() && (selected != selected_ || (selected >= 0 &&
+        (selected >= boxes.size() || selected >= boxes_.size() || !inCategory(boxes[selected].label, category)
+         || boxes[selected].contour != boxes_.at(selected).contour))))
+        cancelGesture();
     if (moveReady_ || drag_ == Drag::Move || drag_ == Drag::Resize) {
         const bool sameBox = selected == selected_ && selected >= 0 && selected < boxes.size()
-            && selected < boxes_.size() && boxes[selected].bounds == boxes_[selected].bounds
+            && selected < boxes_.size() && boxes[selected].bounds == boxes_.at(selected).bounds
             && inCategory(boxes[selected].label, category);
         if (!sameBox) {
             drag_ = Drag::None;
@@ -65,6 +72,12 @@ void Canvas::setBoxes(const QVector<Annotation> &boxes, const QVector<QColor> &c
     selected_ = selected;
     updateCursor(mapFromGlobal(QCursor::pos()));
     update();
+}
+
+void Canvas::setSelection(int index)
+{
+    if (index != selected_)
+        setBoxes(boxes_, colors_, category_, index, brush_);
 }
 
 void Canvas::fit()
@@ -105,8 +118,9 @@ int Canvas::hit(const QPointF &point) const
     int best = -1;
     double bestArea = 0;
     for (int index = int(boxes_.size()) - 1; index >= 0; --index) {
-        const auto &bounds = boxes_[index].bounds;
-        if (!visible(index) || !bounds.contains(point))
+        const auto &bounds = boxes_.at(index).bounds;
+        if (!visible(index) || (!bounds.contains(point)
+            && (!showContours_ || !contourPath(boxes_.at(index).contour).contains(point))))
             continue;
         const double area = bounds.width() * bounds.height();
         if (best < 0 || area < bestArea || (area == bestArea && index == selected_)) {
@@ -119,21 +133,20 @@ int Canvas::hit(const QPointF &point) const
 
 bool Canvas::visible(int index) const
 {
-    return index >= 0 && index < boxes_.size() && inCategory(boxes_[index].label, category_);
+    return index >= 0 && index < boxes_.size() && inCategory(boxes_.at(index).label, category_);
 }
 
 void Canvas::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    const QColor surround("#eeedf2");
-    painter.fillRect(rect(), surround);
+    painter.fillRect(rect(), Qt::white);
     if (image_.isNull()) {
         painter.setRenderHint(QPainter::Antialiasing);
         const QPointF center = rect().center();
         const QRectF frame(center.x() - 25, center.y() - 49, 50, 38);
         painter.setPen(QPen(QColor("#747a94"), 1.5));
         painter.drawRect(frame);
-        painter.setBrush(surround);
+        painter.setBrush(Qt::white);
         for (const QPointF &corner : corners(frame))
             painter.drawRect(QRectF(corner - QPointF(2.5, 2.5), QSizeF(5, 5)));
 
@@ -151,15 +164,17 @@ void Canvas::paintEvent(QPaintEvent *)
     painter.drawImage(imageRect, image_);
     painter.setPen(QColor("#c9ceda"));
     painter.drawRect(imageRect);
+    if (showContours_)
+        paintContours(painter);
 
     for (int i = 0; i < boxes_.size(); ++i) {
         if (!visible(i))
             continue;
-        const Annotation &box = boxes_[i];
+        const Annotation &box = boxes_.at(i);
         const bool current = i == selected_;
         const bool editing = current && (drag_ == Drag::Move || drag_ == Drag::Resize);
         const QRectF outline = screenRect(editing ? preview_ : box.bounds);
-        const QColor color = colors_[i];
+        const QColor color = colors_.at(i);
         QColor fill(color);
         fill.setAlpha(current ? 36 : 14);
         painter.setBrush(fill);
@@ -175,7 +190,7 @@ void Canvas::paintEvent(QPaintEvent *)
         painter.setPen(ink(color));
         painter.drawText(tag.adjusted(6, 0, -6, 0), Qt::AlignVCenter,
                          painter.fontMetrics().elidedText(label, Qt::ElideRight, nameWidth - 12));
-        if (current && drag_ != Drag::Draw && !moveReady_ && !drawReady_) {
+        if (current && drag_ != Drag::Draw && !moveReady_ && !drawReady_ && !editingContour()) {
             painter.setPen(QPen(QColor("#142021"), 1));
             painter.setBrush(color);
             for (const QPointF &corner : corners(outline))

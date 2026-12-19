@@ -547,5 +547,205 @@
             <source>＋ New</source>
             <translation>＋ 新建</translation>
         </message>
-    </context>
+        <message>
+            <source>Contour Needed</source>
+            <translation>待画轮廓</translation>
+        </message>
+        <message>
+            <source>Contour Confirmed</source>
+            <translation>轮廓已确认</translation>
+        </message>
+        <message>
+            <source>Contour Pending Review</source>
+            <translation>轮廓待审核</translation>
+        </message>
+        <message>
+            <source>Draw Contour</source>
+            <translation>画轮廓</translation>
+        </message>
+        <message>
+            <source>Generate Contour</source>
+            <translation>生成轮廓</translation>
+        </message>
+        <message>
+            <source>Confirm Contour</source>
+            <translation>确认轮廓</translation>
+        </message>
+        <message>
+            <source>Export Segmentation</source>
+            <translation>导出分割</translation>
+        </message>
+        <message>
+            <source>Draw for the selected instance, or start on blank canvas to add an instance.</source>
+            <translation>为选中的实例绘制轮廓，或从图中空白处起笔新增实例。</translation>
+        </message>
+        <message>
+            <source>Drag a vertex to refine the contour. Ctrl+click an edge to insert a vertex. Right-click a vertex to delete it.</source>
+            <translation>拖动顶点修边。按住 Ctrl 点击边缘插点，右键点击顶点可删除。</translation>
+        </message>
+        <message>
+            <source>Finish Contour</source>
+            <translation>完成轮廓</translation>
+        </message>
+        <message>
+            <source>Vertices %1 · Enter or first point closes · Backspace or Ctrl+Z undoes · Esc cancels</source>
+            <translation>已落点 %1 · Enter 或点击起点闭合 · Backspace 或 Ctrl+Z 撤销上一点 · Esc 取消</translation>
+        </message>
+        <message>
+            <source>Add at least three distinct, non-collinear points.</source>
+            <translation>请至少放置三个不同且不共线的点。</translation>
+        </message>
+        <message>
+            <source>Remove crossings on the highlighted edges. Backspace undoes the last point.</source>
+            <translation>高亮的边相交或重叠。按 Backspace 撤回上一点后再闭合。</translation>
+        </message>
+        <message>
+            <source>The edited edges intersect or collapse. Adjust the vertex and try again.</source>
+            <translation>编辑后的边相交或重合，请调整顶点后重试。</translation>
+        </message>
+        <message>
+            <source>Delete Vertex</source>
+            <translation>删除顶点</translation>
+        </message>
+        <message>
+            <source>Delete This Ring</source>
+            <translation>删除此闭合边界</translation>
+        </message>
+        <message>
+            <source>Generating contour for instance %1…</source>
+            <translation>正在为实例 %1 生成轮廓…</translation>
+        </message>
+        <message>
+            <source>Segmentation model missing in %1. Use Draw Contour to continue.</source>
+            <translation>%1 中缺少分割模型，可以使用「画轮廓」继续。</translation>
+        </message>
+        <message>
+            <source>No usable contour was returned. Use Draw Contour to continue.</source>
+            <translation>模型没有返回可用轮廓，可以使用「画轮廓」继续。</translation>
+        </message>
+        <message>
+            <source>Segmentation failed. Use Draw Contour to continue. %1</source>
+            <translation>分割失败，可以使用「画轮廓」继续。%1</translation>
+        </message>
+        <message>
+            <source>This build has no ONNX Runtime. Use Draw Contour to continue.</source>
+            <translation>此版本未集成 ONNX Runtime，可以使用「画轮廓」继续。</translation>
+        </message>
+        <message>
+            <source>Could not restore contour data for %1. Check %2.</source>
+            <translation>无法恢复 %1 的轮廓数据，请检查 %2。</translation>
+        </message>
+        <message>
+            <source>Could not create the contour data directory.</source>
+            <translation>无法创建轮廓数据目录。</translation>
+        </message>
+        <message>
+            <source>Cannot export contour for instance %1 (%2) in this format.</source>
+            <translation>此格式无法导出实例 %1（%2）的轮廓。</translation>
+        </message>
+        <message>
+            <source>Could not rasterize contour for instance %1 (%2).</source>
+            <translation>无法将实例 %1（%2）的轮廓转换为掩码。</translation>
+        </message>
+        <message>
+            <source>The source image %1 is missing or changed.</source>
+            <translation>原图 %1 已丢失或发生变化。</translation>
+        </message>
+        <message>
+            <source>Save your changes with Ctrl+S before exporting.</source>
+            <translation>请先按 Ctrl+S 保存更改，再导出分割。</translation>
+        </message>
+        <message>
+            <source>%1 — instance %2 (%3)</source>
+            <translation>%1 · 实例 %2（%3）</translation>
+        </message>
+        <message>
+            <source>YOLO cannot preserve holes or separate regions in these instances. Choose COCO to keep their shape.</source>
+            <translation>这些实例包含孔洞或多个分离区域。请使用 COCO 保留形状，或跳过这些实例。</translation>
+        </message>
+        <message>
+            <source>Skip These Instances</source>
+            <translation>跳过这些实例</translation>
+        </message>
+        <message>
+            <source>No saved, confirmed contours to export.</source>
+            <translation>暂无已保存且确认的轮廓可导出。</translation>
+        </message>
+        <message>
+            <source>Saved to %1</source>
+            <translation>已保存至 %1</translation>
+        </message>
+        <message>
+            <source>Finish or cancel the current contour edit before saving.</source>
+            <translation>请先完成或取消当前轮廓编辑，再保存。</translation>
+        </message>
+        <message>
+            <source>Annotation Mode</source>
+            <translation>标注模式</translation>
+        </message>
+        <message>
+            <source>Object Detection (Boxes)</source>
+            <translation>目标检测（画框）</translation>
+        </message>
+        <message>
+            <source>Instance Segmentation (Contours)</source>
+            <translation>实例分割（画轮廓）</translation>
+        </message>
+        <message>
+            <source>Preparing contours with local SAM…</source>
+            <translation>本地 SAM 正在生成轮廓…</translation>
+        </message>
+        <message>
+            <source>Generate a contour for the selected box with local SAM.</source>
+            <translation>使用本地 SAM 为选中的框生成轮廓。</translation>
+        </message>
+        <message>
+            <source>Preparing the next image…</source>
+            <translation>正在准备下一张图片…</translation>
+        </message>
+        <message>
+            <source>Save Segmentation</source>
+            <translation>保存分割标注</translation>
+        </message>
+        <message>
+            <source>Instance %1 (%2)</source>
+            <translation>实例 %1（%2）</translation>
+        </message>
+        <message>
+            <source>Could not create the segmentation dataset directory.</source>
+            <translation>无法创建分割数据集目录。</translation>
+        </message>
+        <message>
+            <source>Could not remove the prior segmentation for %1.</source>
+            <translation>无法移除 %1 的旧分割标注。</translation>
+        </message>
+        <message>
+            <source>Cancel Drawing</source>
+            <translation>取消绘制</translation>
+        </message>
+        <message>
+            <source>Cancel this outline (Esc).</source>
+            <translation>取消当前轮廓草稿（Esc）。</translation>
+        </message>
+        <message>
+            <source>Choose a class to keep this contour. The draft is still open.</source>
+            <translation>请选择类别来保留轮廓，当前草稿仍可编辑。</translation>
+        </message>
+        <message>
+            <source>Draw a contour by hand, or press W to draw a box for local SAM.</source>
+            <translation>可以手动画轮廓，或按 W 画框后使用本地 SAM 生成轮廓。</translation>
+        </message>
+        <message>
+            <source>DeepSeek V4 Pro accepts text only. Use deepseek-flash for image detection.</source>
+            <translation>DeepSeek V4 Pro 仅接受文本。图片识别请使用 deepseek-flash。</translation>
+        </message>
+        <message>
+        <source>Could not preserve the previous version of %1.</source>
+        <translation>无法保留 %1 的旧版本。</translation>
+    </message>
+    <message>
+        <source> Could not roll back %1. Recovery copy: %2</source>
+        <translation> 无法恢复 %1。恢复副本位于 %2</translation>
+    </message>
+</context>
 </TS>

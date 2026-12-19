@@ -16,7 +16,7 @@ private:
     VisionProvider provider() const;
     VisionApi api() const;
     void showApi(VisionApi api);
-    void showKeyHint();
+    void showHints();
     void save();
 
     VisionClient &vision_;
@@ -28,5 +28,6 @@ private:
     QLineEdit *url_;
     QLineEdit *model_;
     QLineEdit *key_;
+    QLabel *modelHint_;
     QLabel *error_;
 };

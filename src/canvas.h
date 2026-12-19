@@ -4,21 +4,30 @@
 
 #include <QColor>
 #include <QImage>
+#include <QLineF>
 #include <QVector>
 #include <QWidget>
 
 #include <array>
+#include <optional>
 
 class Canvas : public QWidget {
     Q_OBJECT
 
 public:
     explicit Canvas(QWidget *parent = nullptr);
-    void setImage(const QImage &image);
+    void setImage(const QImage &image, bool showContours = true);
     void setBoxes(const QVector<Annotation> &boxes, const QVector<QColor> &colors,
                   const QString &category, int selected, QColor brush);
+    void setSelection(int index);
     void moveSelected();
     bool armDrawing();
+    bool armContour();
+    void finishContour();
+    bool contourKey(int key);
+    bool drawingContour() const { return contourDrawing_; }
+    bool contourHasPoints() const { return !draft_.isEmpty(); }
+    bool editingContour() const { return contourDrawing_ || vertex_ >= 0; }
     bool cancelGesture();
     void fit();
 
@@ -27,6 +36,9 @@ signals:
     void boxDrawn(const QRectF &bounds);
     void boxMoved(int index, const QRectF &bounds);
     void editRequested(int index, const QPoint &globalPos);
+    void contourEditStarted(int index);
+    void contourChanged(int index, const QList<QPolygonF> &contour);
+    void contourMessage(const QString &message);
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -51,6 +63,12 @@ private:
     bool startResize(const QPointF &screen, int hitBox);
     int hit(const QPointF &point) const;
     bool visible(int index) const;
+    bool pressContour(const QPointF &screen, Qt::KeyboardModifiers modifiers);
+    bool contourContextMenu(QContextMenuEvent *event);
+    void updateContourDraft();
+    void paintContours(QPainter &painter) const;
+    bool applyContour(int index, const QList<QPolygonF> &rings);
+    QPair<int, int> vertexAt(const QPointF &screen) const;
 
     QImage image_;
     QVector<Annotation> boxes_;
@@ -68,5 +86,14 @@ private:
     QPointF anchor_;
     QRectF source_;
     QRectF preview_;
+    bool showContours_ = true;
+    bool contourDrawing_ = false;
+    int contourTarget_ = -1;
+    QPolygonF draft_;
+    QList<QLineF> draftConflicts_;
+    QList<QPolygonF> contourPreview_;
+    int ring_ = -1;
+    int vertex_ = -1;
+    std::optional<QPointF> contourPointer_;
 };
 

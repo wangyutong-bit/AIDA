@@ -41,6 +41,8 @@ jobs:
       - name: Print Qt Test results on failure
         if: failure()
         run: |
-          if (Test-Path -LiteralPath 'build/aida-folder-results.txt') {
-            Get-Content -LiteralPath 'build/aida-folder-results.txt'
+          foreach ($log in 'build/aida-core-results.txt', 'build/aida-folder-results.txt') {
+            if (Test-Path -LiteralPath $log) {
+              Get-Content -LiteralPath $log
+            }
           }

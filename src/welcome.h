@@ -5,7 +5,6 @@
 class QAction;
 class QGraphicsOpacityEffect;
 class QSequentialAnimationGroup;
-class MenuButton;
 
 class Welcome : public QWidget {
 public:
@@ -14,11 +13,7 @@ public:
     void start(bool animate);
     void finish();
 
-protected:
-    void paintEvent(QPaintEvent *event) override;
-
 private:
-    MenuButton *open_;
     QGraphicsOpacityEffect *hello_;
     QGraphicsOpacityEffect *wordmark_;
     QSequentialAnimationGroup *motion_;

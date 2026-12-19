@@ -3,6 +3,7 @@
 #include "language.h"
 
 #include "combo.h"
+#include "dataset_files.h"
 #include "ui.h"
 
 #include <QDialogButtonBox>
@@ -25,9 +26,11 @@ namespace {
 struct TaskSetup {
     DatasetFormat format;
     QStringList classes;
+    bool contours;
 };
 
-std::optional<TaskSetup> askSetup(QWidget *parent, bool askClasses, const QList<DatasetFormat> &formats)
+std::optional<TaskSetup> askSetup(QWidget *parent, bool askClasses, const QList<DatasetFormat> &formats,
+                                 const QString &destination, std::optional<bool> fixedMode = {})
 {
     QDialog dialog(parent);
     auto *layout = new QVBoxLayout(&dialog);
@@ -40,6 +43,26 @@ std::optional<TaskSetup> askSetup(QWidget *parent, bool askClasses, const QList<
     formatLabel->setBuddy(format);
     layout->addWidget(formatLabel);
     layout->addWidget(format);
+    auto *modeLabel = new QLabel(&dialog);
+    auto *mode = new Combo(&dialog);
+    mode->setObjectName(QStringLiteral("annotationMode"));
+    mode->addItem({}, false);
+    mode->addItem({}, true);
+    mode->setEnabled(!fixedMode.has_value());
+    modeLabel->setBuddy(mode);
+    layout->addWidget(modeLabel);
+    layout->addWidget(mode);
+
+    QList<bool> defaults;
+    for (const auto item : formats) {
+        const QDir states(DatasetFiles::contourDirectory(QDir(destination), item));
+        defaults.append(!states.entryList({QStringLiteral("*.json")}, QDir::Files).isEmpty());
+    }
+    const auto selectMode = [mode, defaults, fixedMode](int index) {
+        mode->setCurrentIndex(fixedMode.value_or(defaults.value(index)) ? 1 : 0);
+    };
+    selectMode(format->currentIndex());
+    QObject::connect(format, &QComboBox::currentIndexChanged, &dialog, selectMode);
     auto *label = new QLabel(&dialog);
     auto *input = new QPlainTextEdit(&dialog);
     input->setObjectName(QStringLiteral("folderClasses"));
@@ -56,10 +79,14 @@ std::optional<TaskSetup> askSetup(QWidget *parent, bool askClasses, const QList<
     layout->addWidget(error);
     auto *actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     layout->addWidget(actions);
-    Ui::onLanguage(&dialog, [&dialog, formatLabel, format, label, error, actions] {
+    Ui::onLanguage(&dialog, [&dialog, formatLabel, format, modeLabel, mode, label, error, actions] {
         dialog.setWindowTitle(L::tr("Annotation Setup"));
         formatLabel->setText(L::tr("Output Format"));
         format->setAccessibleName(formatLabel->text());
+        modeLabel->setText(L::tr("Annotation Mode"));
+        mode->setAccessibleName(modeLabel->text());
+        mode->setItemText(0, L::tr("Object Detection (Boxes)"));
+        mode->setItemText(1, L::tr("Instance Segmentation (Contours)"));
         label->setText(L::tr("English Classes (one per line)"));
         error->setText(L::tr("Enter at least one class. Each class must contain an English letter."));
         actions->button(QDialogButtonBox::Ok)->setText(L::tr("Start Annotating"));
@@ -80,7 +107,7 @@ std::optional<TaskSetup> askSetup(QWidget *parent, bool askClasses, const QList<
         input->setFocus();
     if (dialog.exec() != QDialog::Accepted)
         return std::nullopt;
-    return TaskSetup{formats[format->currentIndex()], classes};
+    return TaskSetup{formats[format->currentIndex()], classes, mode->currentData().toBool()};
 }
 
 struct Resume {
@@ -117,7 +144,7 @@ std::optional<Resume> readSaved(QWidget *parent, const QString &directory, Datas
 
 void Window::openTask(bool batch)
 {
-    const auto last = imagePath_.isEmpty() ? QString{} : QFileInfo(imagePath_).absolutePath();
+    const auto last = task_.current().path.isEmpty() ? QString{} : QFileInfo(task_.current().path).absolutePath();
     const auto folderPicker = QFileDialog::ShowDirsOnly;
     const auto source = batch
         ? QFileDialog::getExistingDirectory(this, L::tr("Open Folder…"), last, folderPicker)
@@ -140,24 +167,20 @@ void Window::openTask(bool batch)
 
     Output output;
     SavedBoxes boxes;
-    const auto formats = batch ? Output::existing(destination) : QList<DatasetFormat>{};
+    const auto formats = Output::existing(destination);
+    const auto setup = askSetup(this, batch && formats.isEmpty(),
+                                formats.isEmpty() ? QList{DatasetFormat::Yolo, DatasetFormat::Coco} : formats,
+                                destination);
+    if (!setup)
+        return;
+    const auto format = setup->format;
     if (formats.isEmpty()) {
-        const auto setup = askSetup(this, batch, {DatasetFormat::Yolo, DatasetFormat::Coco});
-        if (!setup)
-            return;
-        output = Output(destination, setup->format, setup->classes);
+        output = Output(destination, format, setup->classes);
         if (!output.check(&error)) {
             Ui::notify(this, QMessageBox::Warning, L::tr("Could Not Use Output Folder"), error);
             return;
         }
     } else {
-        auto format = formats.front();
-        if (formats.size() > 1) {
-            const auto setup = askSetup(this, false, formats);
-            if (!setup)
-                return;
-            format = setup->format;
-        }
         auto resume = readSaved(this, destination, format, paths);
         if (!resume)
             return;
@@ -187,28 +210,34 @@ void Window::openTask(bool batch)
                 }
             }
         }
-        if (output.classes().isEmpty()) {
-            const auto setup = askSetup(this, true, {format});
-            if (!setup)
+        if (batch && output.classes().isEmpty()) {
+            const auto classes = askSetup(this, true, {format}, destination, setup->contours);
+            if (!classes)
                 return;
-            output.setClasses(setup->classes);
+            output.setClasses(classes->classes);
         }
     }
 
     if (!discardChanges())
         return;
-    cancelJob();
-    single_.reset();
-    singleState_ = Folder::State::Idle;
+    inference_.cancel();
     output_ = std::move(output);
-    folder_ = {};
     frameError_ = {};
     if (batch) {
-        folder_.open(paths, output_.classes(), boxes);
+        task_.open(ReviewTask::Mode::Folder, paths, output_.classes(), boxes, setup->contours);
         showFrame();
     } else {
+        output_.allowNewClasses();
+        const auto pixels = imageFingerprint(image);
+        if (boxes.contains(source) && boxes.value(source).pixels != pixels)
+            boxes.remove(source);
+        task_.open(ReviewTask::Mode::Single, paths, {}, boxes, setup->contours);
+        task_.current().pixels = pixels;
         showImage(source, image);
         prompt_->setFocus();
-        run(VisionAction::AutomaticBoxes);
+        if (task_.needsInitialContours(0))
+            inference_.queue(image_);
+        else if (!doc().wasSaved())
+            run(VisionAction::AutomaticBoxes);
     }
 }

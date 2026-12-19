@@ -25,6 +25,11 @@ const auto openAiFormat = QStringLiteral("openai");
 const auto anthropicFormat = QStringLiteral("anthropic");
 }
 
+bool VisionConfig::sameEndpoint(const VisionConfig &other) const
+{
+    return provider == other.provider && address == other.address && api() == other.api();
+}
+
 VisionApi VisionConfig::api() const
 {
     switch (provider) {
@@ -266,8 +271,7 @@ QString VisionProfiles::save(VisionProfile profile, const QString &password)
     const StoredProfile *previous = find(profile.id);
     if (!profile.id.isEmpty() && !previous)
         return L::tr("Could not find this profile.");
-    const bool sameEndpoint = previous && previous->profile.config.provider == profile.config.provider
-        && previous->profile.config.address == profile.config.address && previous->profile.config.api() == profile.config.api();
+    const bool sameEndpoint = previous && previous->profile.config.sameEndpoint(profile.config);
     if (profile.id.isEmpty())
         profile.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     StoredProfile entry{profile, {}, {}};

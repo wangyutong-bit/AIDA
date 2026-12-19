@@ -56,10 +56,11 @@ void Session::reset()
     boxRevision_ = revision;
 }
 
-void Session::restore(const QVector<Annotation> &boxes)
+void Session::restore(const QVector<Annotation> &boxes, bool contourProject)
 {
     reset();
     boxes_ = boxes;
+    contourProject_ = contourProject;
     emptyOk_ = boxes_.isEmpty();
     saved();
 }
@@ -114,11 +115,19 @@ int Session::merge(const QVector<Annotation> &predictions, const QString &catego
     });
     QVector<bool> matchedCandidates(candidates.size(), false);
     QVector<bool> matchedSaved(boxes_.size(), false);
+    bool addedContour = false;
     for (const auto &match : matches) {
         if (matchedCandidates[match.candidate] || matchedSaved[match.saved])
             continue;
         matchedCandidates[match.candidate] = true;
         matchedSaved[match.saved] = true;
+        auto &box = boxes_[match.saved];
+        const auto &contour = candidates[match.candidate].contour;
+        if (box.contour.isEmpty() && !contour.isEmpty()) {
+            box.contour = contour;
+            box.contourApproved = false;
+            addedContour = true;
+        }
     }
 
     int firstVisible = -1;
@@ -130,15 +139,18 @@ int Session::merge(const QVector<Annotation> &predictions, const QString &catego
         if (firstVisible < 0 && inCategory(box.label, category_))
             firstVisible = int(boxes_.size());
         boxes_.append(box);
+        addedContour = addedContour || !box.contour.isEmpty();
         ++added;
     }
     if (added) {
         emptyOk_ = false;
         dirty_ = dirty_ || saved_ || !automatic;
-        if (!automatic) {
-            if (firstVisible >= 0)
-                select(firstVisible);
-        }
+        if (!automatic && firstVisible >= 0)
+            select(firstVisible);
+    }
+    if (addedContour) {
+        contourProject_ = true;
+        dirty_ = dirty_ || saved_ || !automatic;
     }
     return added;
 }
@@ -155,14 +167,20 @@ void Session::move(int index, const QRectF &bounds)
 {
     if (!visible(index))
         return;
+    if (boxes_.at(index).bounds == bounds)
+        return;
+    ++boxRevision_;
     boxes_[index].bounds = bounds;
     dirty_ = true;
 }
 
 void Session::rename(int index, const QString &label)
 {
-    if (index < 0 || index >= boxes_.size())
+    if (index < 0 || index >= boxes_.size() || boxes_[index].label == label)
         return;
+    if (!sameCategory(boxes_[index].label, label))
+        boxes_[index].contourApproved = false;
+    ++boxRevision_;
     boxes_[index].label = label;
     select(selected_);
     dirty_ = true;
@@ -194,5 +212,29 @@ void Session::approveVisible()
         if (!box.label.isEmpty() && inCategory(box.label, category_))
             box.approved = true;
     }
+    dirty_ = true;
+}
+
+void Session::setContour(int index, const QList<QPolygonF> &contour)
+{
+    if (index < 0 || index >= boxes_.size() || boxes_[index].contour == contour)
+        return;
+    auto &box = boxes_[index];
+    ++boxRevision_;
+    box.contour = contour;
+    box.contourApproved = false;
+    contourProject_ = true;
+    dirty_ = true;
+}
+
+void Session::approveContour()
+{
+    if (!visible(selected_))
+        return;
+    auto &box = boxes_[selected_];
+    if (box.label.isEmpty() || box.contour.isEmpty() || box.contourApproved)
+        return;
+    ++boxRevision_;
+    box.contourApproved = true;
     dirty_ = true;
 }

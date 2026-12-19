@@ -52,16 +52,20 @@ void setTone(QLabel *label, const char *tone)
 
 bool Window::discardChanges()
 {
-    const bool dirty = folder_.active() ? folder_.dirty() : doc().dirty();
-    return !dirty || QMessageBox::question(this, L::tr("Unsaved Annotations"),
+    if (!task_.dirty() && !canvas_->contourHasPoints())
+        return true;
+    return QMessageBox::question(this, L::tr("Unsaved Annotations"),
         L::tr("Some annotation changes are unsaved. Discard them?"), QMessageBox::Discard | QMessageBox::Cancel,
         QMessageBox::Cancel) == QMessageBox::Discard;
 }
 
 void Window::closeEvent(QCloseEvent *event)
 {
-    if (!discardChanges())
+    if (!discardChanges()) {
         event->ignore();
+        return;
+    }
+    inference_.cancel();
 }
 
 void Window::editApi()
@@ -72,18 +76,19 @@ void Window::editApi()
 
 void Window::applyProfile()
 {
-    const bool restart = busy_;
-    cancelJob();
+    if (inference_.preparingContours() && doc().needsInitialContours())
+        return;
+    const bool restart = !task_.isFolder() && task_.running();
+    inference_.cancelDetection();
     if (restart)
-        singleState_ = Folder::State::Idle;
+        task_.current().state = ReviewTask::State::Idle;
     refresh();
-    if (folder_.active()) {
-        queueFolder();
-    } else if (restart && vision_.configured()) {
-        sendSingle(visionAction_, sentInstruction_, requestedCategory_);
-    } else if (!askingForConfig_ && singleState_ == Folder::State::Idle) {
+    if (task_.isFolder())
+        inference_.queue(image_);
+    else if (restart && vision_.configured())
+        inference_.retry(image_);
+    else if (!askingForConfig_ && task_.state() == ReviewTask::State::Idle)
         run(VisionAction::AutomaticBoxes);
-    }
 }
 
 void Window::run(VisionAction action)
@@ -95,16 +100,14 @@ void Window::run(VisionAction action)
                                            "Use the exact label \"%1\" for each returned box.").arg(category);
         instruction = instruction.isEmpty() ? target : target + QStringLiteral("\nAdditional instruction: ") + instruction;
     }
-    if (busy_ || image_.isNull() || (action == VisionAction::TargetBoxes && instruction.isEmpty()))
+    if (task_.running() || image_.isNull() || (action == VisionAction::TargetBoxes && instruction.isEmpty()))
         return;
     if (!vision_.configured() && action != VisionAction::AutomaticBoxes) {
         const QScopedValueRollback asking(askingForConfig_, true);
         editApi();
     }
-    if (vision_.configured() && !busy_) {
-        singleEdits_.clear();
-        sendSingle(action, instruction, category);
-    }
+    if (vision_.configured() && !task_.running())
+        inference_.run(image_, {action, instruction, category});
 }
 
 bool Window::hasTarget() const
@@ -116,54 +119,35 @@ void Window::runTargetOrRetry()
 {
     if (hasTarget()) {
         run(VisionAction::TargetBoxes);
-    } else if (!busy_ && !image_.isNull() && singleState_ == Folder::State::Failed && vision_.configured()) {
-        singleEdits_.clear();
-        sendSingle(visionAction_, sentInstruction_, requestedCategory_);
-    }
-}
-
-void Window::protectEdit(const QRectF &bounds)
-{
-    if (folder_.active())
-        folder_.protect(bounds);
-    else if (busy_)
-        singleEdits_.append(bounds);
-}
-
-void Window::sendSingle(VisionAction action, const QString &instruction, const QString &category)
-{
-    visionErrorButton_->hide();
-    visionError_ = {};
-    visionDetails_.clear();
-    busy_ = true;
-    singleState_ = Folder::State::Running;
-    visionAction_ = action;
-    sentInstruction_ = instruction;
-    requestedCategory_ = category;
-    refresh();
-    switch (action) {
-    case VisionAction::Categories:
-        vision_.suggest(image_);
-        break;
-    case VisionAction::TargetBoxes:
-        vision_.detect(image_, instruction);
-        break;
-    case VisionAction::AutomaticBoxes:
-        vision_.detect(image_, QStringLiteral(
-            "Find the prominent, clearly visible objects in this image. Return up to 20 instance boxes."));
-        break;
+    } else if (!task_.running() && !image_.isNull() && task_.state() == ReviewTask::State::Failed && vision_.configured()) {
+        inference_.retry(image_);
     }
 }
 
 void Window::select(int index)
 {
     doc().select(index);
-    refresh();
+    canvas_->setSelection(doc().selected());
+    syncSelection();
+    syncContour();
+}
+
+void Window::syncSelection()
+{
+    const int selected = doc().selected();
+    const QSignalBlocker blocker(list_);
+    if (list_->currentRow() != selected)
+        list_->setCurrentRow(selected);
+    const bool hasSelection = !image_.isNull() && selected >= 0;
+    move_->setEnabled(hasSelection);
+    rename_->setEnabled(hasSelection);
+    remove_->setEnabled(hasSelection);
+    approve_->setEnabled(hasSelection && !doc().boxes().at(selected).approved && !doc().boxes().at(selected).label.isEmpty());
 }
 
 void Window::syncChoices()
 {
-    const auto labels = folder_.active() ? folder_.classes() : doc().categories();
+    const auto labels = task_.isFolder() ? task_.classes() : doc().categories();
     const QSignalBlocker blocker(suggestions_);
     bool changed = suggestions_->count() != labels.size() + 1;
     for (int index = 0; !changed && index < labels.size(); ++index)
@@ -181,53 +165,56 @@ void Window::syncChoices()
 
 void Window::syncRun()
 {
-    const auto state = visionState();
+    const auto state = task_.state();
     const bool open = output_.active();
     QString status;
     const char *tone = "neutral";
     switch (state) {
-    case Folder::State::Idle:
+    case ReviewTask::State::Idle:
         status = vision_.configured() ? L::tr("Detecting…") : L::tr("Waiting for AI Settings");
         tone = vision_.configured() ? "running" : "neutral";
         break;
-    case Folder::State::Running:
-        status = L::tr("Detecting…");
+    case ReviewTask::State::Running:
+        status = inference_.preparingContours()
+            ? L::tr("Preparing contours with local SAM…") : L::tr("Detecting…");
         tone = "running";
         break;
-    case Folder::State::Ready:
-    case Folder::State::Empty:
-        status = !folder_.active() && visionAction_ == VisionAction::Categories
+    case ReviewTask::State::Ready:
+    case ReviewTask::State::Empty:
+        status = !task_.isFolder() && inference_.action() == VisionAction::Categories
             ? L::tr("Object suggestions complete") : L::tr("Detection Complete");
         tone = "complete";
         break;
-    case Folder::State::Failed:
+    case ReviewTask::State::Failed:
         status = L::tr("Detection Failed");
         tone = "failure";
         break;
-    case Folder::State::Manual: status = L::tr("Manual Review"); break;
-    case Folder::State::Restored:
+    case ReviewTask::State::Manual: status = L::tr("Manual Review"); break;
+    case ReviewTask::State::Restored:
         status = L::tr("Annotations Restored");
         tone = "complete";
         break;
     }
     const bool readFailed = !frameError_.isEmpty();
+    if (advanceAfterSave_ && doc().isSaved())
+        status = L::tr("Preparing the next image…");
     visionStatus_->setText(readFailed ? frameError_.text() : status);
     if (readFailed)
         tone = "failure";
     setTone(visionStatus_, tone);
     visionStatus_->setVisible(open);
-    manual_->setVisible(open && waiting() && !image_.isNull());
-    const bool retry = state == Folder::State::Failed && (folder_.active() || !hasTarget());
-    const bool generate = !folder_.active() && !image_.isNull() && hasTarget() && !busy_;
+    manual_->setVisible(open && task_.waiting() && !image_.isNull());
+    const bool retry = state == ReviewTask::State::Failed && (task_.isFolder() || !hasTarget());
+    const bool generate = !task_.isFolder() && !image_.isNull() && hasTarget() && !task_.running();
     generate_->setText(readFailed ? L::tr("Reload Image")
                                   : retry ? L::tr("Retry Detection") : L::tr("Generate Boxes"));
-    generate_->setVisible(!folder_.active() || retry || readFailed);
+    generate_->setVisible(!task_.isFolder() || retry || readFailed);
     generate_->setEnabled(readFailed || (retry && vision_.configured()) || generate);
 }
 
 void Window::refresh()
 {
-    const bool batch = folder_.active();
+    const bool batch = task_.isFolder();
     instructionLabel_->setText(batch ? L::tr("AI Detection") : L::tr("Annotation Prompt"));
     prompt_->setVisible(!batch);
     scan_->setVisible(!batch);
@@ -236,20 +223,28 @@ void Window::refresh()
     next_->setVisible(batch);
     progress_->setVisible(batch);
     savedProgress_->setVisible(output_.active());
-    savedProgress_->setText(L::tr("Saved %1 / %2").arg(batch ? folder_.savedCount() : int(doc().isSaved()))
-                            .arg(batch ? folder_.count() : 1));
+    savedProgress_->setText(L::tr("Saved %1 / %2").arg(task_.savedCount()).arg(task_.count()));
     if (batch) {
-        previous_->setEnabled(folder_.index() > 0);
-        next_->setEnabled(canAdvance());
-        progress_->setText(QStringLiteral("%1 / %2").arg(folder_.index() + 1).arg(folder_.count()));
-        visionError_ = folder_.current().error;
-        visionDetails_ = folder_.current().details;
+        progress_->setText(QStringLiteral("%1 / %2").arg(task_.index() + 1).arg(task_.count()));
     }
-    visionErrorButton_->setVisible(!visionError_.isEmpty());
+    visionErrorButton_->setVisible(!task_.current().error.isEmpty());
     syncChoices();
+    syncAnnotations();
+    const bool loaded = !image_.isNull();
+    scan_->setEnabled(loaded && !task_.running());
+    syncRun();
+    list_->setEnabled(loaded);
+    syncSelection();
+    save_->setEnabled(canSave());
+    syncContour();
+}
+
+void Window::syncAnnotations()
+{
     const QSignalBlocker blocker(list_);
-    list_->clear();
     const auto &boxes = doc().boxes();
+    while (list_->count() > boxes.size())
+        delete list_->takeItem(list_->count() - 1);
     const int selected = doc().selected();
     QVector<QColor> colors;
     colors.reserve(boxes.size());
@@ -258,30 +253,36 @@ void Window::refresh()
         const auto color = palette_.color(box.label);
         colors.append(color);
         const bool named = !box.label.isEmpty();
-        const QString row = named ? QStringLiteral("%1  %2  ·  %3").arg(i + 1).arg(
+        QString row = named ? QStringLiteral("%1  %2  ·  %3").arg(i + 1).arg(
             box.label, box.approved ? L::tr("Confirmed") : L::tr("Pending"))
             : L::tr("%1  ·  Unnamed").arg(i + 1);
-        auto *item = new QListWidgetItem(dot(color), row, list_);
-        item->setHidden(!doc().visible(i));
+        if (task_.contours()) {
+            const auto contour = box.contour.isEmpty() ? L::tr("Contour Needed")
+                : box.contourApproved ? L::tr("Contour Confirmed") : L::tr("Contour Pending Review");
+            row += u'\n' + contour;
+        }
+        auto *item = list_->item(i);
+        if (!item)
+            item = new QListWidgetItem(list_);
+        if (item->text() != row)
+            item->setText(row);
+        if (item->data(Qt::UserRole).value<QColor>() != color) {
+            item->setIcon(dot(color));
+            item->setData(Qt::UserRole, color);
+        }
+        const bool hidden = !doc().visible(i);
+        if (item->isHidden() != hidden)
+            item->setHidden(hidden);
     }
-    list_->setCurrentRow(selected);
     const auto &category = doc().category();
     canvas_->setBoxes(boxes, colors, category, selected, palette_.color(category));
     const auto review = doc().review();
     count_->setText(review.pending ? L::tr("%1 Pending").arg(review.pending) : QString::number(review.total));
     const bool loaded = !image_.isNull();
-    scan_->setEnabled(loaded && !busy_);
-    syncRun();
-    list_->setEnabled(loaded);
-    const bool hasSelection = loaded && selected >= 0;
-    move_->setEnabled(hasSelection);
-    rename_->setEnabled(hasSelection);
-    remove_->setEnabled(hasSelection);
-    approve_->setEnabled(hasSelection && !boxes.at(selected).approved && !boxes.at(selected).label.isEmpty());
     const bool empty = boxes.isEmpty();
     const bool confirmedEmpty = empty && doc().emptyOk();
-    const bool noTargets = visionState() == Folder::State::Empty
-        && (batch || visionAction_ != VisionAction::Categories);
+    const bool noTargets = task_.state() == ReviewTask::State::Empty
+        && (task_.isFolder() || inference_.action() != VisionAction::Categories);
     emptyReview_->setVisible(loaded && empty && (confirmedEmpty || noTargets));
     emptyReview_->setText(confirmedEmpty ? L::tr("Confirmed no targets") : L::tr("No targets detected"));
     setTone(emptyReview_, confirmedEmpty ? "complete" : "neutral");
@@ -291,20 +292,19 @@ void Window::refresh()
         approveAll_->setText(L::tr("Confirm Named Boxes"));
     else
         approveAll_->setText(category.isEmpty() ? L::tr("Confirm All") : L::tr("Confirm This Class"));
-    approveAll_->setVisible(loaded && (review.named > 0 || (empty && !waiting() && !doc().emptyOk())));
-    save_->setEnabled(canSave());
+    approveAll_->setVisible(loaded && (review.named > 0 || (empty && !task_.waiting() && !doc().emptyOk())));
 }
 
 QString Window::pickLabel(const QString &title, const QString &initial)
 {
-    if (folder_.active()) {
+    if (task_.isFolder()) {
         QDialog dialog(this);
         dialog.setWindowTitle(title);
         auto *form = new QFormLayout(&dialog);
         auto *choices = new Combo(&dialog);
         choices->setObjectName(QStringLiteral("boxClass"));
         choices->setFixedHeight(suggestions_->height());
-        choices->addItems(folder_.classes());
+        choices->addItems(task_.classes());
         choices->setCurrentIndex(qMax(0, choices->findText(initial)));
         form->addRow(L::tr("Class Name"), choices);
         Ui::onLanguage(&dialog, [form, choices] {
@@ -336,7 +336,7 @@ void Window::editLabel()
     const auto label = pickLabel(L::tr("Change Class"), doc().boxes()[selected].label);
     if (label.isEmpty() || serial != imageSerial_ || doc().boxRevision() != revision)
         return;
-    protectEdit(doc().boxes()[selected].bounds);
+    task_.protect(doc().boxes()[selected].bounds);
     doc().rename(selected, label);
     refresh();
 }
@@ -349,7 +349,7 @@ void Window::addBox(const QRectF &bounds)
     const auto label = pickLabel(L::tr("Add Annotation"), initial);
     if (label.isEmpty() || serial != imageSerial_)
         return;
-    protectEdit(bounds);
+    task_.protect(bounds);
     doc().add(bounds, label);
     saveEdit();
 }

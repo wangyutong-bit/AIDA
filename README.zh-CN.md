@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center"><strong>Artificial Intelligence Data Annotation</strong></p>
-<p align="center">面向目标检测数据集的桌面标注工具。用中英文指令生成候选框，审核后保存为 YOLO 或 COCO。</p>
+<p align="center">目标检测与实例分割数据集桌面标注工具，支持 YOLO 和 COCO。</p>
 
 <p align="center">
   <a href="README.md">English</a> · 简体中文
@@ -25,7 +25,7 @@
 ## 快速开始
 
 1. 如需 AI 识别，打开 **AI 配置**，通过 **＋ 新建** 保存配置，再点击 **启用**。识别时，待识别图片会发送到使用中的接口。通过 **AI 配置** 旁边的语言菜单可切换 English 或简体中文。
-2. 从 **打开** 菜单选择单张图片或图片文件夹，再选择输出目录和 YOLO 或 COCO。新建文件夹任务时，每行输入一个英文类别，例如 `person` 或 `traffic light`。
+2. 从 **打开** 菜单选择单张图片或图片文件夹，再选择输出目录、YOLO 或 COCO，以及 **目标检测（画框）** 或 **实例分割（画轮廓）**。新建文件夹任务时，每行输入一个英文类别，例如 `person` 或 `traffic light`。
 3. 审核候选框。单图模式也可输入「框出所有人」后点击 **生成框**。识别失败可重试，等待时也可选择 **转为手工审核**。零候选框的图片仍需明确 **确认空图**。
 4. 点击 **保存** 或按 `Ctrl+S`。文件夹模式会在保存成功后进入下一张。重新打开同一任务，AIDA 会读取输出目录已有的进度。
 
@@ -40,6 +40,19 @@
 | 编辑当前框 | 右键画布中的框，或右键标注列表条目 |
 
 返回已保存的图片后，加框或删框会直接更新原标注。删掉最后一框时，确认空图后才写入。类别筛选只影响画布和列表的显示，保存时会检查整张图是否仍有待审框。
+
+## 实例轮廓
+
+1. 打开图片和输出目录，选择 **实例分割（画轮廓）**。云端视觉接口负责识别框，本地 SAM 根据这些框自动生成候选轮廓。旧检测项目里的框可以直接交给本地 SAM。文件夹任务会在后台识别下一张的目标类别并生成轮廓，处理完才前进。也可以选中已有框，点击 **生成轮廓** 由本地 SAM 重试。
+2. 点击 **画轮廓** 逐点描边。从已有实例内起笔可为该实例补画，从图中空白处起笔可新增实例。点击 **完成轮廓**、点击起点或按 `Enter` 闭合，按 `Backspace` 或 `Ctrl+Z` 撤回上一点。任何时候都可点 **取消绘制** 或按 `Esc` 退出。滚轮缩放后可以拖动顶点，`Ctrl`+点击边缘插点，右键点击顶点可删除顶点或移除误分出的独立边界。
+3. 框与轮廓分别审核。点击 **确认轮廓** 后按 `Ctrl+S`，确认的轮廓直接写入输出目录下的 `segmentation/yolo/` 或 `segmentation/coco/`。待审核轮廓保存在 `.aida/` 供续标。空图由用户明确确认。
+4. 有孔洞或分离区域的实例在 COCO 中使用 RLE 掩码，YOLO 会列出这些实例供用户选择跳过或取消保存。通过 **导出分割** 可以另外生成一份独立副本。
+
+### 本地分割模型
+
+在 CMake 配置时添加 `-DAIDA_ONNXRUNTIME_ROOT=<SDK目录>`。可以使用 ONNX Runtime C/C++ SDK 或解压后的 Windows CPU NuGet 包。Windows 构建会复制运行库到可执行文件旁。省略此参数仍可手绘、审核和导出。
+
+将 [SAM 2.1 Hiera Tiny 的 ONNX 导出](https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX)中的 `encoder.onnx` 和 `decoder.onnx` 放入可执行文件旁的 `models/sam2.1-tiny/`。也可在启动前将 `AIDA_SEGMENTATION_MODEL_DIR` 指向包含这两个文件的目录。分割使用本机 CPU。
 
 <a name="aida-build"></a>
 
@@ -59,7 +72,7 @@ cmake --build build --config Release
 
 ### 回归测试
 
-测试需要 Qt Test。本地模拟接口覆盖配置切换和迁移、延迟回包、识别失败、逐张保存和 YOLO / COCO 续标。
+测试需要 Qt Test。`aida_core_check` 可脱离窗口检查审核规则、数据格式和写入回滚。`aida_folder_check` 使用本地模拟接口覆盖配置切换和迁移、延迟回包、识别失败、逐张保存和 YOLO / COCO 续标。
 
 ```powershell
 cmake -S . -B build "-DCMAKE_PREFIX_PATH=$aidaQt" -DAIDA_BUILD_TESTS=ON
@@ -107,6 +120,8 @@ Windows 使用当前用户的 DPAPI 加密 API Key。请通过配置列表中的
 | COCO | `images/`、`annotations.json` | 按类别清单顺序从 1 开始 |
 
 ## 项目结构
+
+[标注术语与架构图](CONTEXT.md) 说明了单图和文件夹审核、异步推理、保存与导出的关系。
 
 - `src/` — C++17 和 Qt Widgets 应用源码
 - `tests/` — Qt Test 回归测试和模拟视觉 API

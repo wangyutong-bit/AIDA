@@ -11,7 +11,6 @@ namespace Glass {
 enum class Material { Clear, Purple, Popup };
 
 bool motionEnabled();
-void paintWelcomeBackdrop(QPainter &painter, const QRectF &area, QPointF anchor);
 void paintSurface(QPainter &painter, const QRectF &area, Material material,
                   bool enabled = true, qreal interaction = 0, QPointF light = {},
                   const QPointF *backdropAnchor = nullptr, bool opensUp = false);

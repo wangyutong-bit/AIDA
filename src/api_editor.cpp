@@ -3,6 +3,7 @@
 #include "language.h"
 
 #include "combo.h"
+#include "protocol.h"
 #include "ui.h"
 
 #include <QDialogButtonBox>
@@ -48,7 +49,9 @@ ApiEditor::ApiEditor(VisionClient &vision, const VisionProfile &profile, QWidget
     model_ = new QLineEdit(config.model, this);
     model_->setObjectName(QStringLiteral("visionModel"));
     form->addRow(L::tr("Model ID"), model_);
-    form->setRowVisible(model_, !isNew || provider() == VisionProvider::Compatible);
+    modelHint_ = Ui::text({}, "visionModelHint");
+    modelHint_->setWordWrap(true);
+    form->addRow(modelHint_);
     if (!isNew && config.model.isEmpty())
         model_->setFocus();
     key_ = new QLineEdit(this);
@@ -66,24 +69,20 @@ ApiEditor::ApiEditor(VisionClient &vision, const VisionProfile &profile, QWidget
     form->addRow(actions);
     connect(actions, &QDialogButtonBox::accepted, this, &ApiEditor::save);
     connect(actions, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(provider_, &QComboBox::currentIndexChanged, this, [this, form, isNew] {
+    connect(provider_, &QComboBox::currentIndexChanged, this, [this] {
         const auto config = providerDefaults(provider());
         showApi(config.api());
         url_->setText(config.address);
         model_->setText(config.model);
-        if (isNew) {
-            form->setRowVisible(model_, provider() == VisionProvider::Compatible);
-            form->activate();
-            resize(width(), sizeHint().height());
-        }
         key_->clear();
-        showKeyHint();
+        showHints();
     });
     connect(api_, &QComboBox::currentIndexChanged, this, [this] {
         key_->clear();
-        showKeyHint();
+        showHints();
     });
-    connect(url_, &QLineEdit::textChanged, this, &ApiEditor::showKeyHint);
+    connect(url_, &QLineEdit::textChanged, this, &ApiEditor::showHints);
+    connect(model_, &QLineEdit::textChanged, this, &ApiEditor::showHints);
     Ui::onLanguage(this, [this, form, actions, isNew] {
         setWindowTitle(isNew ? L::tr("New Profile") : L::tr("Edit Profile"));
         static_cast<QLabel *>(form->labelForField(name_))->setText(L::tr("Profile Name"));
@@ -98,7 +97,7 @@ ApiEditor::ApiEditor(VisionClient &vision, const VisionProfile &profile, QWidget
             provider_->setItemText(index, providerName(static_cast<VisionProvider>(provider_->itemData(index).toInt())));
         actions->button(QDialogButtonBox::Save)->setText(L::tr("Save"));
         actions->button(QDialogButtonBox::Cancel)->setText(L::tr("Cancel"));
-        showKeyHint();
+        showHints();
     });
 }
 
@@ -127,11 +126,14 @@ void ApiEditor::showApi(VisionApi selected)
     api_->setEnabled(custom);
 }
 
-void ApiEditor::showKeyHint()
+void ApiEditor::showHints()
 {
-    const bool keep = storedKey_ && provider() == profile_.config.provider
-        && url_->text().trimmed() == profile_.config.address && api() == profile_.config.api();
+    const VisionConfig config{provider(), url_->text().trimmed(), model_->text().trimmed(), api()};
+    const bool keep = storedKey_ && config.sameEndpoint(profile_.config);
     key_->setPlaceholderText(keep ? L::tr("Leave blank to keep the current key") : QString{});
+    const bool textOnly = Protocol::knownTextOnly(config);
+    modelHint_->setText(textOnly ? L::tr("DeepSeek V4 Pro accepts text only. Use deepseek-flash for image detection.") : QString{});
+    modelHint_->setVisible(textOnly);
 }
 
 void ApiEditor::save()

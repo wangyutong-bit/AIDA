@@ -1,6 +1,7 @@
 #pragma once
 
 #include "annotation.h"
+#include "background_job.h"
 #include "language.h"
 #include "vision_profiles.h"
 
@@ -56,6 +57,7 @@ private:
         Notice error;
         QString details;
     };
+    bool beginRequest();
     void request(const QImage &image, const QString &instruction);
     void sendImage(const VisionInput &input, const QString &instruction, const QStringList &classes, const QImage &image);
     void post(const QJsonObject &body, std::function<void(const Response &)> finish);
@@ -63,6 +65,7 @@ private:
     void deliver(QVector<Annotation> boxes);
     void translate(const QStringList &labels, std::function<void(const QHash<QString, QString> &)> finish);
     void loadActive(bool selectionChanged = false);
+    BackgroundJob encoding_;
     QNetworkAccessManager network_;
     QPointer<QNetworkReply> active_;
     VisionConfig config_;

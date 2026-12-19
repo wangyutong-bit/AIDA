@@ -23,6 +23,17 @@
 #include <QTimer>
 
 namespace Driver {
+void saveKey(Canvas *canvas)
+{
+    // Make keyboard routing deterministic when a class dialog just closed.
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
+    QApplication::setActiveWindow(canvas->window());
+    QT_WARNING_POP
+    canvas->setFocus();
+    QTest::keyClick(canvas, Qt::Key_S, Qt::ControlModifier);
+}
+
 bool fixture(const QString &directory, const QList<int> &images)
 {
     if (!QDir().mkpath(directory))
@@ -45,7 +56,7 @@ void choose(QFileDialog *dialog, const QString &path)
 }
 
 bool openTask(Window &window, bool batch, const QString &source, const QString &output, const QString &format,
-              const QString &labels, CancelAt cancel, bool validate, LegacySource legacy)
+              const QString &labels, CancelAt cancel, bool validate, LegacySource legacy, std::optional<bool> contours)
 {
     bool accepted = false;
     QTimer timer;
@@ -71,13 +82,17 @@ bool openTask(Window &window, bool batch, const QString &source, const QString &
             auto *field = dialog->findChild<QPlainTextEdit *>("folderClasses");
             auto *formats = dialog->findChild<QComboBox *>("outputFormat");
             auto *actions = dialog->findChild<QDialogButtonBox *>();
-            if (format.isEmpty() || !formats || !actions || (batch && !field) || cancel == CancelAt::Setup) {
+            auto *mode = dialog->findChild<QComboBox *>("annotationMode");
+            if (!formats || !mode || !actions || (batch && !field) || cancel == CancelAt::Setup) {
                 accepted = false;
                 dialog->reject();
                 return;
             }
             auto *ok = actions->button(QDialogButtonBox::Ok);
-            formats->setCurrentText(format);
+            if (!format.isEmpty())
+                formats->setCurrentText(format);
+            if (contours.has_value())
+                mode->setCurrentIndex(mode->findData(*contours));
             if (validate) {
                 field->setPlainText(QStringLiteral("123\n汽车"));
                 ok->click();

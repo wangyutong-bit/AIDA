@@ -15,6 +15,7 @@ struct VisionConfig {
     VisionApi customApi = VisionApi::OpenAIChat;
 
     VisionApi api() const;
+    bool sameEndpoint(const VisionConfig &other) const;
 };
 
 struct VisionProfile {

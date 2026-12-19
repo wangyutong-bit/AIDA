@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 
 QByteArray imageFingerprint(const QImage &image)
 {
@@ -60,6 +61,26 @@ QString versionStem(const QString &source, const QByteArray &pixels)
     return versionPrefix(source, sourceKey(source)) + u'_' + QString::fromLatin1(pixels.toHex().left(16));
 }
 
+static bool validImageReferences(const QJsonObject &coco)
+{
+    QSet<qint64> ids;
+    QSet<QString> names;
+    for (const auto item : coco.value("images").toArray()) {
+        const auto image = item.toObject();
+        const auto id = image.value("id").toInteger(-1);
+        const auto name = imageLookupKey(image.value("file_name").toString());
+        if (id < 0 || ids.contains(id) || name.trimmed().isEmpty() || names.contains(name))
+            return false;
+        ids.insert(id);
+        names.insert(name);
+    }
+    for (const auto item : coco.value("annotations").toArray()) {
+        if (!ids.contains(item.toObject().value("image_id").toInteger(-1)))
+            return false;
+    }
+    return true;
+}
+
 bool readCatalog(const QDir &dir, DatasetFormat format, Catalog &catalog, QString *error)
 {
     if (!dir.exists()) {
@@ -91,7 +112,8 @@ bool readCatalog(const QDir &dir, DatasetFormat format, Catalog &catalog, QStrin
     } else {
         catalog.coco = QJsonDocument::fromJson(catalog.previous).object();
         const auto categories = catalog.coco.value("categories");
-        if (!catalog.coco.value("images").isArray() || !catalog.coco.value("annotations").isArray() || !categories.isArray()) {
+        if (!catalog.coco.value("images").isArray() || !catalog.coco.value("annotations").isArray() || !categories.isArray()
+            || !validImageReferences(catalog.coco)) {
             *error = L::tr("The existing annotations.json has an invalid format.");
             return false;
         }

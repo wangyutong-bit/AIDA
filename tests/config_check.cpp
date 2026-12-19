@@ -160,7 +160,7 @@ void FolderCheck::newCustomProfile()
     auto *provider = editor.findChild<QComboBox *>("visionProvider");
     auto *model = editor.findChild<QLineEdit *>("visionModel");
     auto *format = editor.findChild<QComboBox *>("visionApi");
-    QVERIFY(provider && model && model->isHidden() && format && !format->isEnabled());
+    QVERIFY(provider && model && model->isVisible() && format && !format->isEnabled());
     const int builtIn = provider->currentIndex();
     const auto claude = provider->findData(static_cast<int>(VisionProvider::Anthropic));
     QVERIFY(claude >= 0);
@@ -177,7 +177,7 @@ void FolderCheck::newCustomProfile()
     QVERIFY(format->isEnabled());
     QCOMPARE(format->count(), 2);
     provider->setCurrentIndex(builtIn);
-    QVERIFY(model->isHidden());
+    QVERIFY(model->isVisible());
     provider->setCurrentIndex(custom);
     const auto api = anthropic ? VisionApi::AnthropicMessages : VisionApi::OpenAIChat;
     format->setCurrentIndex(format->findData(static_cast<int>(api)));
@@ -226,6 +226,34 @@ void FolderCheck::newCustomProfile()
     }
     QTRY_COMPARE(detections.size(), 1);
     QCOMPARE(detections.front().label, QStringLiteral("car"));
+}
+
+void FolderCheck::deepSeekVisionModel()
+{
+    QTemporaryDir dir;
+    VisionClient client(nullptr, dir.filePath("settings.json"));
+    QVERIFY(dir.isValid());
+    VisionConfig profile{VisionProvider::Compatible, "https://api.deepseek.com", "deepseek-v4-pro"};
+    QVERIFY(Protocol::knownTextOnly(profile));
+    QCOMPARE(client.saveProfile({{}, "DeepSeek", profile}, "fixture-key"), QString{});
+    QCOMPARE(client.activateProfile(client.profiles().front().id), QString{});
+    QString failure;
+    connect(&client, &VisionClient::failed, this, [&failure](const Notice &message) { failure = message.text(); });
+    client.detectAllowed(sample(), {"person"});
+    QVERIFY(failure.contains("deepseek-flash"));
+
+    ApiEditor editor(client, client.profiles().front(), nullptr);
+    editor.show();
+    auto *hint = editor.findChild<QLabel *>("visionModelHint");
+    QVERIFY(hint && hint->isVisible());
+    editor.findChild<QLineEdit *>("visionModel")->setText("deepseek-flash");
+    QVERIFY(hint->isHidden());
+    profile.model = QStringLiteral("deepseek-flash");
+    QVERIFY(!Protocol::knownTextOnly(profile));
+    QVERIFY(Protocol::body(profile, "test", sample().jpeg, false).value("messages").isArray());
+    profile.model = QStringLiteral("deepseek-v4-pro");
+    profile.address = QStringLiteral("https://example.org/v1");
+    QVERIFY(!Protocol::knownTextOnly(profile));
 }
 
 void FolderCheck::aiConfigMigration()
@@ -361,7 +389,7 @@ void FolderCheck::aiConfigPrefetch()
                 auto *model = editor->findChild<QLineEdit *>("visionModel");
                 auto *key = editor->findChild<QLineEdit *>("visionKey");
                 auto *actions = editor->findChild<QDialogButtonBox *>();
-                if (provider && name && url && model && model->isHidden()
+                if (provider && name && url && model && model->isVisible()
                     && key && actions && key->echoMode() == QLineEdit::Password) {
                     provider->setCurrentIndex(provider->findData(static_cast<int>(VisionProvider::Compatible)));
                     name->setText(QStringLiteral("自建 Qwen"));

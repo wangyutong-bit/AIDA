@@ -35,17 +35,11 @@
 namespace {
 using namespace Driver;
 const QStringList classes{"Person", "car", "traffic light", "van_2", "road-sign"};
-const QString input = QStringLiteral(" Person\ncar\ntraffic light\nPERSON\n\nvan_2\nroad-sign ");
+const QString classInput = QStringLiteral(" Person\ncar\ntraffic light\nPERSON\n\nvan_2\nroad-sign ");
 
 QJsonObject box(const QString &label, int left, int top = 100)
 {
     return QJsonObject{{"label", label}, {"bbox_2d", QJsonArray{left, top, left + 140, top + 240}}};
-}
-
-void saveKey(Canvas *canvas)
-{
-    canvas->setFocus();
-    QTest::keyClick(canvas, Qt::Key_S, Qt::ControlModifier);
 }
 
 void movePointer(Canvas &canvas, const QPoint &point, Qt::MouseButtons buttons = Qt::NoButton)
@@ -83,7 +77,7 @@ bool FolderCheck::setup(MockVision &server)
 
 void FolderCheck::classList()
 {
-    QCOMPARE(Folder::parseClasses(input), classes);
+    QCOMPARE(Folder::parseClasses(classInput), classes);
     QVERIFY(Folder::parseClasses(QStringLiteral("\n \n")).isEmpty());
     QVERIFY(Folder::parseClasses(QStringLiteral("123 -_\ncar")).isEmpty());
     QVERIFY(Folder::parseClasses(QStringLiteral("people\n小汽车")).isEmpty());
@@ -156,7 +150,7 @@ void FolderCheck::workflow()
     QVERIFY(setup(server));
     Window window(configPath_);
     window.show();
-    QVERIFY(openTask(window, true, photos, output.path(), format, input, CancelAt::None, true));
+    QVERIFY(openTask(window, true, photos, output.path(), format, classInput, CancelAt::None, true));
     auto *canvas = window.findChild<Canvas *>();
     auto *list = window.findChild<QListWidget *>("annotations");
     auto *status = window.findChild<QLabel *>("visionStatus");
@@ -304,7 +298,7 @@ void FolderCheck::replacement()
     QVERIFY(setup(server));
     Window window(configPath_);
     window.show();
-    QVERIFY(openTask(window, true, first, dir.path(), "YOLO", input));
+    QVERIFY(openTask(window, true, first, dir.path(), "YOLO", classInput));
     QTRY_COMPARE(server.images(), (QList<int>{1}));
     auto *name = window.findChild<QLabel *>("filename");
     for (const auto cancel : {CancelAt::Input, CancelAt::Output, CancelAt::Setup}) {

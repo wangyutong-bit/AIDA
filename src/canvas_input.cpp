@@ -8,6 +8,7 @@
 #include <QWindow>
 
 #include <cmath>
+#include <utility>
 
 bool Canvas::onImage(const QPointF &screen) const
 {
@@ -22,7 +23,7 @@ void Canvas::updateCursor(const QPointF &screen)
         shape = Qt::ClosedHandCursor;
     } else if (drag_ == Drag::Move
                || (moveReady_ && onImage(screen) && visible(selected_)
-                   && boxes_[selected_].bounds.contains(imagePoint(screen)))) {
+                   && boxes_.at(selected_).bounds.contains(imagePoint(screen)))) {
         shape = Qt::SizeAllCursor;
     } else if (onImage(screen)) {
         shape = Qt::CrossCursor;
@@ -40,6 +41,7 @@ void Canvas::moveSelected()
 {
     if (!visible(selected_))
         return;
+    cancelGesture();
     drawReady_ = false;
     moveReady_ = true;
     setFocus();
@@ -51,6 +53,7 @@ bool Canvas::armDrawing()
 {
     if (image_.isNull() || drag_ != Drag::None)
         return false;
+    cancelGesture();
     moveReady_ = false;
     drawReady_ = true;
     setFocus();
@@ -61,12 +64,21 @@ bool Canvas::armDrawing()
 
 bool Canvas::cancelGesture()
 {
-    if (drag_ == Drag::None && !moveReady_ && !drawReady_)
+    if (drag_ == Drag::None && !moveReady_ && !drawReady_ && !editingContour())
         return false;
+    const bool wasContour = editingContour();
     drag_ = Drag::None;
     moveReady_ = false;
     drawReady_ = false;
     preview_ = {};
+    contourDrawing_ = false;
+    contourTarget_ = ring_ = vertex_ = -1;
+    draft_.clear();
+    draftConflicts_.clear();
+    contourPointer_.reset();
+    contourPreview_.clear();
+    if (wasContour)
+        emit contourMessage({});
     updateCursor(mapFromGlobal(QCursor::pos()));
     update();
     return true;
@@ -82,15 +94,19 @@ void Canvas::leaveEvent(QEvent *event)
 {
     QWidget::leaveEvent(event);
     updateCursor(QPointF(-1, -1));
+    if (contourPointer_) {
+        contourPointer_.reset();
+        update();
+    }
 }
 
 bool Canvas::startResize(const QPointF &screen, int hitBox)
 {
     if (!visible(selected_))
         return false;
-    const auto &bounds = boxes_[selected_].bounds;
-    if (hitBox >= 0 && hitBox != selected_ && bounds != boxes_[hitBox].bounds
-        && bounds.contains(boxes_[hitBox].bounds))
+    const auto &bounds = boxes_.at(selected_).bounds;
+    if (hitBox >= 0 && hitBox != selected_ && bounds != boxes_.at(hitBox).bounds
+        && bounds.contains(boxes_.at(hitBox).bounds))
         return false;
     const auto vertices = corners(bounds);
     const auto handles = corners(screenRect(bounds));
@@ -107,7 +123,7 @@ bool Canvas::startResize(const QPointF &screen, int hitBox)
 
 void Canvas::mousePressEvent(QMouseEvent *event)
 {
-    if (image_.isNull() || drag_ != Drag::None)
+    if (image_.isNull() || drag_ != Drag::None || vertex_ >= 0)
         return;
     const auto screen = event->position();
     if (event->button() == Qt::MiddleButton) {
@@ -120,15 +136,17 @@ void Canvas::mousePressEvent(QMouseEvent *event)
         return;
 
     setFocus();
+    if (showContours_ && pressContour(screen, event->modifiers()))
+        return;
     start_ = clamp(imagePoint(screen));
-    const bool explicitMove = moveReady_ && visible(selected_) && boxes_[selected_].bounds.contains(start_);
+    const bool explicitMove = moveReady_ && visible(selected_) && boxes_.at(selected_).bounds.contains(start_);
     moveReady_ = false;
     const int target = drawReady_ ? -1 : explicitMove ? selected_ : hit(start_);
     const bool resize = !drawReady_ && !explicitMove && startResize(screen, target);
     if (!resize) {
         if (target >= 0) {
             selected_ = target;
-            preview_ = source_ = boxes_[target].bounds;
+            preview_ = source_ = boxes_.at(target).bounds;
             moveStarted_ = false;
             drag_ = Drag::Move;
             emit selected(target);
@@ -146,6 +164,15 @@ void Canvas::mouseMoveEvent(QMouseEvent *event)
     const auto screen = event->position();
     updateCursor(screen);
     const auto point = imagePoint(screen);
+    if (vertex_ >= 0) {
+        contourPreview_[ring_][vertex_] = clamp(boxes_.at(selected_).contour[ring_][vertex_] + (screen - start_) / scale());
+        update();
+        return;
+    }
+    if (contourDrawing_) {
+        contourPointer_ = screen;
+        update();
+    }
     switch (drag_) {
     case Drag::None:
         return;
@@ -176,6 +203,14 @@ void Canvas::mouseMoveEvent(QMouseEvent *event)
 void Canvas::mouseReleaseEvent(QMouseEvent *event)
 {
     const auto screen = event->position();
+    if (vertex_ >= 0 && event->button() == Qt::LeftButton) {
+        mouseMoveEvent(event);
+        const auto rings = std::exchange(contourPreview_, {});
+        vertex_ = ring_ = -1;
+        applyContour(selected_, rings);
+        update();
+        return;
+    }
     if (drag_ == Drag::Pan && event->button() == Qt::MiddleButton) {
         drag_ = Drag::None;
         updateCursor(screen);
@@ -208,7 +243,7 @@ void Canvas::mouseReleaseEvent(QMouseEvent *event)
 
 void Canvas::wheelEvent(QWheelEvent *event)
 {
-    if (image_.isNull() || drag_ != Drag::None)
+    if (image_.isNull() || drag_ != Drag::None || vertex_ >= 0)
         return;
     const auto screen = event->position();
     const QPointF anchor = imagePoint(screen);
@@ -221,6 +256,8 @@ void Canvas::wheelEvent(QWheelEvent *event)
 
 void Canvas::contextMenuEvent(QContextMenuEvent *event)
 {
+    if (showContours_ && contourContextMenu(event))
+        return;
     const bool keyboard = event->reason() == QContextMenuEvent::Keyboard;
     const int index = keyboard ? selected_ : hit(imagePoint(event->pos()));
     if (drag_ != Drag::None || !visible(index)) {
@@ -228,7 +265,7 @@ void Canvas::contextMenuEvent(QContextMenuEvent *event)
         return;
     }
     setFocus(Qt::PopupFocusReason);
-    const auto pos = keyboard ? mapToGlobal(screenRect(boxes_[index].bounds).center().toPoint()) : event->globalPos();
+    const auto pos = keyboard ? mapToGlobal(screenRect(boxes_.at(index).bounds).center().toPoint()) : event->globalPos();
     emit editRequested(index, pos);
     event->accept();
 }

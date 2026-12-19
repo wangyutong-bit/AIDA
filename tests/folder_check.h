@@ -29,6 +29,7 @@ private slots:
     void aiConfig();
     void newCustomProfile_data();
     void newCustomProfile();
+    void deepSeekVisionModel();
     void aiConfigMigration();
     void aiConfigErrors();
     void aiConfigPrefetch();
@@ -39,6 +40,21 @@ private slots:
     void canvasOverlap();
     void canvasDragBox();
     void drawBoxShortcut();
+    void contourGeometry();
+    void annotationModes_data();
+    void annotationModes();
+    void singleClassOrder();
+    void manualContours();
+    void manualContourAfterDetectionFailure();
+    void restoredFirstContour();
+    void automaticContours();
+    void realContours();
+    void whiteWorkspace();
+    void selectionUpdates();
+    void protocolCoordinates();
+    void cancelEncoding();
+    void reentrantInsertion();
+    void contourNavigation();
 
 private:
     bool setup(MockVision &server);

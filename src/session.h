@@ -21,12 +21,14 @@ public:
     bool isSaved() const { return saved_ && !dirty_; }
     bool wasSaved() const { return saved_; }
     bool emptyOk() const { return emptyOk_; }
+    bool contourProject() const { return contourProject_; }
+    bool needsInitialContours() const { return saved_ && !contourProject_ && !boxes_.isEmpty(); }
     bool reviewed() const;
     QStringList categories() const;
     Review review() const;
 
     void reset();
-    void restore(const QVector<Annotation> &boxes);
+    void restore(const QVector<Annotation> &boxes, bool contourProject = false);
     void saved() { saved_ = true; dirty_ = false; }
     void suggest(const QStringList &labels) { suggestions_ = labels; }
     void filter(const QString &label);
@@ -40,6 +42,8 @@ public:
     void remove();
     void approve();
     void approveVisible();
+    void setContour(int index, const QList<QPolygonF> &contour);
+    void approveContour();
 
 private:
     QVector<Annotation> boxes_;
@@ -50,4 +54,5 @@ private:
     bool dirty_ = false;
     bool saved_ = false;
     bool emptyOk_ = false;
+    bool contourProject_ = false;
 };

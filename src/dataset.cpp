@@ -25,8 +25,8 @@ bool writeFile(const QString &path, const QByteArray &content, QString *error)
 
 class Bundle {
 public:
-    Bundle(const QDir &directory, const QStringList &classes, DatasetFormat format)
-        : directory_(directory), classes_(classes), yolo_(format == DatasetFormat::Yolo) {}
+    Bundle(const QDir &directory, const QStringList &classes, DatasetFormat format, bool segmentation)
+        : directory_(directory), classes_(classes), yolo_(format == DatasetFormat::Yolo), segmentation_(segmentation) {}
 
     bool start(QString *error);
     bool add(const QString &name, const QImage &image, const QVector<Annotation> &boxes, QString *error);
@@ -36,6 +36,7 @@ private:
     QDir directory_;
     const QStringList &classes_;
     bool yolo_;
+    bool segmentation_;
     QSet<QString> names_;
     QJsonArray images_;
     QJsonArray objects_;
@@ -63,7 +64,11 @@ bool Bundle::add(const QString &name, const QImage &image, const QVector<Annotat
 
     const auto id = images_.size() + 1;
     QByteArray labels;
-    if (!makeRows(image, boxes, classes_, labels, yolo_ ? nullptr : &objects_, {}, id, objects_.size() + 1, error))
+    auto *objects = yolo_ ? nullptr : &objects_;
+    const bool written = segmentation_
+        ? makeSegmentationRows(image.size(), boxes, classes_, labels, objects, {}, id, objects_.size() + 1, error)
+        : makeRows(image, boxes, classes_, labels, objects, {}, id, objects_.size() + 1, error);
+    if (!written)
         return false;
     if (yolo_)
         return writeFile(directory_.filePath(QStringLiteral("labels/%1.txt").arg(base)), labels, error);
@@ -85,7 +90,7 @@ bool Bundle::finish(QString *error) const
 
 template<class WriteImages>
 bool publish(const QString &destination, const QStringList &classes, DatasetFormat format,
-             QString *error, WriteImages writeImages)
+             QString *error, WriteImages writeImages, bool segmentation = false, const std::atomic_bool *stop = nullptr)
 {
     const QFileInfo output(destination);
     QDir parent(output.absolutePath());
@@ -98,8 +103,10 @@ bool publish(const QString &destination, const QStringList &classes, DatasetForm
         *error = staging.errorString();
         return false;
     }
-    Bundle bundle(QDir(staging.path()), classes, format);
+    Bundle bundle(QDir(staging.path()), classes, format, segmentation);
     if (!bundle.start(error) || !writeImages(bundle) || !bundle.finish(error))
+        return false;
+    if (stop && stop->load())
         return false;
     if (!parent.rename(QFileInfo(staging.path()).fileName(), output.fileName())) {
         *error = L::tr("Could not create the export directory. The name may already be in use.");
@@ -165,20 +172,38 @@ bool exportDataset(const QString &destination, const QString &imageName, const Q
     });
 }
 
-bool exportDataset(const QString &destination, const QVector<DatasetImage> &images,
-                   const QStringList &classes, DatasetFormat format, QString *error)
+static bool exportImages(const QString &destination, const QVector<DatasetImage> &images,
+                         const QStringList &classes, DatasetFormat format, bool segmentation, QString *error,
+                         const std::atomic_bool *stop = nullptr)
 {
     return publish(destination, classes, format, error, [&](Bundle &bundle) {
         for (const auto &entry : images) {
+            if (stop && stop->load())
+                return false;
             const QFileInfo file(entry.path);
             const auto image = readImage(entry.path, error);
-            if (image.isNull()) {
-                *error = L::tr("Could not read %1. %2").arg(file.fileName(), *error);
+            if (image.isNull() || (!entry.pixels.isEmpty() && imageFingerprint(image) != entry.pixels)) {
+                *error = L::tr("The source image %1 is missing or changed.").arg(file.fileName());
                 return false;
             }
-            if (!bundle.add(file.completeBaseName(), image, entry.boxes, error))
+            if (!bundle.add(file.completeBaseName(), image, entry.boxes, error)) {
+                *error = file.fileName() + QStringLiteral(" — ") + *error;
                 return false;
+            }
         }
         return true;
-    });
+    }, segmentation, stop);
+}
+
+bool exportDataset(const QString &destination, const QVector<DatasetImage> &images,
+                   const QStringList &classes, DatasetFormat format, QString *error)
+{
+    return exportImages(destination, images, classes, format, false, error);
+}
+
+bool exportSegmentation(const QString &destination, const QVector<DatasetImage> &images,
+                        const QStringList &classes, DatasetFormat format, QString *error,
+                        const std::atomic_bool *stop)
+{
+    return exportImages(destination, images, classes, format, true, error, stop);
 }

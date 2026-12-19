@@ -107,10 +107,10 @@ QString Ui::style()
 {
     return QString::fromLatin1(R"(
         QWidget { color: #252239; }
-        QMainWindow, QDialog { background: #fefeff; }
-        QWidget#header { background: #fefeff; border-bottom: 1px solid #e5e6eb; }
-        QWidget#inspector { background: #f8f9fb; }
-        QWidget#visionPanel { background: #eff0f3; border: 1px solid #e1e3e9; border-radius: 8px; }
+        QDialog { background: #fefeff; }
+        QMainWindow, QWidget#header, QWidget#inspector, QWidget#visionPanel { background: #ffffff; }
+        QWidget#header { border-bottom: 1px solid #e5e6eb; }
+        QWidget#visionPanel { border: 1px solid #e1e3e9; border-radius: 8px; }
         QWidget#navigation {
             background: #f7f7fa; border: 1px solid #d7d8e1; border-radius: 6px;
         }

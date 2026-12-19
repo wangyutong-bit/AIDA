@@ -6,6 +6,11 @@
 #include <QJsonObject>
 
 namespace DatasetFiles {
+bool validInstance(const Annotation &box, const QSize &size);
+QString contourDirectory(const QDir &dir, DatasetFormat format);
+QString contourFile(const QDir &dir, DatasetFormat format, const QString &source, const QByteArray &pixels);
+QByteArray contourState(const QString &source, const QByteArray &pixels, const QString &stem,
+                        const QStringList &classes, const QVector<Annotation> &boxes);
 struct Catalog {
     QStringList names;
     QList<qint64> ids;

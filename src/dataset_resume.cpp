@@ -98,7 +98,8 @@ QList<DatasetFormat> Output::existing(const QString &directory)
     const QDir dir(directory);
     QList<DatasetFormat> formats;
     for (const auto format : {DatasetFormat::Yolo, DatasetFormat::Coco}) {
-        if (QFileInfo::exists(dataPath(dir, format)))
+        if (QFileInfo::exists(dataPath(dir, format)) ||
+            !QDir(contourDirectory(dir, format)).entryList({QStringLiteral("*.json")}, QDir::Files).isEmpty())
             formats.append(format);
     }
     return formats;
@@ -109,6 +110,10 @@ bool Output::restore(const QStringList &paths, SavedBoxes &saved, const std::ato
     const QDir dir(directory_);
     Catalog catalog;
     if (!readCatalog(dir, format_, catalog, error))
+        return false;
+    if (classes_.isEmpty())
+        classes_ = catalog.names;
+    if (!restoreContours(paths, saved, stop, error))
         return false;
     if (!catalog.exists)
         return true;
@@ -131,6 +136,8 @@ bool Output::restore(const QStringList &paths, SavedBoxes &saved, const std::ato
     for (const auto &source : paths) {
         if (stop.load())
             return false;
+        if (saved.contains(source))
+            continue;
         const auto base = QFileInfo(source).completeBaseName();
         const auto collision = collisionStem(source);
         const auto sourceId = sourceKey(source);
@@ -180,8 +187,6 @@ bool Output::restore(const QStringList &paths, SavedBoxes &saved, const std::ato
             break;
         }
     }
-    if (classes_.isEmpty())
-        classes_ = catalog.names;
     return true;
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QRectF>
+#include <QPolygonF>
 #include <QRegularExpression>
 #include <QString>
 
@@ -8,6 +9,8 @@ struct Annotation {
     QRectF bounds; // Pixel coordinates in the decoded image.
     QString label;
     bool approved = false;
+    QList<QPolygonF> contour;
+    bool contourApproved = false;
 };
 
 inline bool sameCategory(const QString &a, const QString &b)
